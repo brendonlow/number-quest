@@ -1,0 +1,89 @@
+/* Number Quest: Number Detective styles (type 'detective'). Layout follows the reading game's detective: the story sentences
+   flex and scroll inside their panel while the question, steps and buttons stay on screen. */
+.dt { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--gap); }
+.dt [hidden] { display: none !important; }
+.dt-story { padding: 10px 8px 10px 12px; display: flex; min-height: 0; min-width: 0; }
+.dt-list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 2px 6px 6px 2px; }
+.dt-row {
+  flex: 1 0 auto; min-height: 56px; max-height: clamp(104px, calc(var(--uh) * 14), 150px); width: 100%;
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 5px 16px; font-family: inherit; cursor: pointer;
+  background: #fff; border: 3px solid rgba(31, 42, 68, .45); border-radius: 16px;
+  box-shadow: 0 4px 0 rgba(31, 42, 68, .15);
+  transition: transform .08s, background .15s;
+}
+.dt-row.story-text { font-size: clamp(20px, min(2.4vw, calc(var(--uh) * 3.4)), 26px); line-height: 1.25; font-weight: 600; }
+.dt-story.is-dense .dt-list { gap: 6px; }
+.dt-story.is-dense .dt-row.story-text { font-size: clamp(20px, min(2.3vw, calc(var(--uh) * 3.2)), 25px); line-height: 1.2; }
+.dt-row:active { transform: translateY(2px); }
+.dt-row-text { flex: 1; min-width: 0; }
+.dt-row.is-found { background: var(--leaf-soft); border-color: var(--leaf); font-weight: 800; }
+.dt-row.is-tried { background: #EEF0F4; color: #4B5563; border-color: #B8BFCC; cursor: default; box-shadow: none; }
+.dt-mark { font-size: 28px; flex: none; color: #1E8E55; font-weight: 900; line-height: 1; }
+
+.dt-side { display: flex; flex-direction: column; gap: clamp(6px, calc(var(--uh) * 1.2), 12px); min-height: 0; min-width: 0; --fox: clamp(60px, calc(var(--uh) * 13), 112px); }
+.dt-pipwrap { display: flex; flex-direction: column; align-items: center; gap: 10px; flex: none; }
+.dt-fox {
+  position: relative; width: var(--fox); height: var(--fox); flex: none; border-radius: 50%;
+  background: var(--sun-soft); border: 3px solid var(--ink);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 5px 0 rgba(31, 42, 68, .18);
+}
+.dt-fox-face { font-size: calc(var(--fox) * .58); line-height: 1; }
+.dt-glass { position: absolute; right: -12px; bottom: -4px; font-size: calc(var(--fox) * .4); line-height: 1; transform: scaleX(-1); filter: drop-shadow(0 3px 0 rgba(31, 42, 68, .25)); }
+.dt-bubble { position: relative; width: 100%; padding: 8px 14px; text-align: center; }
+.dt-bubble::before {
+  content: ""; position: absolute; top: -12px; left: 50%; width: 20px; height: 20px;
+  background: #fff; border-left: 3px solid var(--ink); border-top: 3px solid var(--ink);
+  transform: translateX(-50%) rotate(45deg);
+}
+.dt-q { font-size: clamp(22px, min(2.3vw, calc(var(--uh) * 3.6)), 27px); font-weight: 900; line-height: 1.2; }
+
+.dt-stephead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; flex-wrap: wrap; }
+.dt-step { font-size: 20px; font-weight: 900; }
+.dt-clues { min-height: 40px; padding: 2px 14px; background: var(--sun-soft); }
+.dt-instr { margin: 0; font-size: 19px; font-weight: 800; color: var(--muted); line-height: 1.25; }
+
+.dt-opts { display: flex; flex-direction: column; gap: clamp(6px, calc(var(--uh) * 1.2), 10px); flex: none; }
+.dt-opt {
+  position: relative; width: 100%; min-height: clamp(58px, calc(var(--uh) * 8.4), 68px); padding: 6px 54px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: inherit; font-size: clamp(24px, calc(var(--uh) * 4), 30px); font-weight: 900; line-height: 1.1; letter-spacing: .01em; text-align: center; color: var(--ink);
+  background: #fff; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 0 5px 0 var(--ink); cursor: pointer;
+  transition: transform .08s, box-shadow .08s, background .15s;
+}
+.dt-opt-part { display: inline-block; white-space: nowrap; }
+/* two-step options are long: a little smaller (never under 22px) and tighter, so they fit on one line or wrap neatly after the comma */
+.dt-opt.is-two { font-size: clamp(22px, calc(var(--uh) * 3.6), 26px); line-height: 1.05; padding: 4px 46px; }
+.dt-opt:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); }
+.dt-opt.is-right { background: var(--leaf-soft); border-color: var(--leaf); box-shadow: 0 5px 0 var(--leaf); }
+.dt-opt.is-tried { background: #EEF0F4; color: #4B5563; border-color: #B8BFCC; box-shadow: none; transform: translateY(4px); cursor: default; }
+.dt-opt.is-dim { background: #F3F4F6; color: #5B6270; border-color: #C5CAD3; box-shadow: none; transform: translateY(4px); cursor: default; }
+.dt-tick { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); font-size: 30px; color: #1E8E55; }
+
+.dt-hint { flex: none; padding: 8px 12px; border-radius: 14px; background: var(--sun-soft); border: 3px dashed var(--ink); font-size: 19px; font-weight: 800; line-height: 1.25; }
+.dt-explain {
+  flex: none; padding: 8px 14px; background: var(--leaf-soft); border-color: var(--leaf);
+  font-size: 20px; font-weight: 800; line-height: 1.25; text-align: center;
+}
+.dt-actions { margin-top: auto; flex: none; display: flex; flex-direction: row; gap: 10px; padding-bottom: 6px; }
+.dt-actions .btn { flex: 1 1 0; min-width: 0; padding: 0 12px; }
+.dt-actions .read-btn { font-size: 18px; }
+.dt-solved { flex: none; padding: 10px 14px; text-align: center; background: var(--sun-soft); }
+.dt-case { font-size: clamp(26px, calc(var(--uh) * 4.6), 34px); font-weight: 900; margin-bottom: 4px; }
+.dt-solved-line { font-size: 20px; font-weight: 800; line-height: 1.25; }
+
+/* short landscape: no fox, the question gets the full width */
+@media (orientation: landscape) and (max-height: 800px) {
+  .dt-fox { display: none; }
+  .dt-bubble::before { display: none; }
+}
+@media (orientation: portrait) {
+  .dt { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  .dt-pipwrap { flex-direction: row; align-items: center; gap: 22px; }
+  .dt-fox { --fox: clamp(56px, calc(var(--uh) * 7), 84px); }
+  .dt-bubble { flex: 1; min-width: 0; }
+  .dt-bubble::before { top: 50%; left: -12px; transform: translateY(-50%) rotate(-45deg); }
+}
+/* tiny windows: the game area scrolls instead of squashing */
+@media (max-height: 560px) { .dt { min-height: 520px; } }
