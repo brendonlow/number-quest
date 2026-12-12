@@ -417,27 +417,37 @@
     return svg('svg', { viewBox: '0 0 ' + w + ' ' + h, preserveAspectRatio: 'xMidYMid meet', class: 'pg-svg ' + (cls || ''), role: 'img' });
   }
 
-  function numberLine(m) {
-    var W = 720, H = 176, pad = 64, y = 112, n = m.points.length, step = (W - 2 * pad) / (n - 1);
+  // g = the room the picture has ({ w, h } in screen px) on phones and small tablets, else null: then the classic 720 x 176 drawing is used.
+  function numberLine(m, g) {
+    var s = g ? Math.max(1, Math.min(1.4, g.w / 340)) : 1;
+    var fsL = Math.round(18 * s), fsH = Math.round(17 * s), rise = 46, pad = 64, W = 720, H = 176, y = 112, yl = y + 50, yh = y - 6 - rise - 12;
+    if (g) {
+      W = Math.round(g.w); pad = Math.round(Math.min(44, Math.max(30, W * 0.1)));
+      rise = Math.round(Math.max(24, Math.min(Math.max(58 * s, g.h * 0.3), g.h - fsH - fsL - 58)));
+      y = fsH + rise + 24; yl = y + fsL + 18; H = yl + 10; yh = y - 6 - rise - 7;
+    }
+    var n = m.points.length, step = (W - 2 * pad) / (n - 1), tk = g ? 11 : 14, head = g ? 8 : 9, dotR = g ? 7 : 9;
     var root = svgRoot(W, H, 'pg-nl');
     function X(i) { return m.dir === 'down' ? W - pad - i * step : pad + i * step; }
-    root.appendChild(svg('line', { x1: 18, y1: y, x2: W - 18, y2: y, class: 'pg-nl-line' }));
+    root.appendChild(svg('line', { x1: g ? 8 : 18, y1: y, x2: W - (g ? 8 : 18), y2: y, class: 'pg-nl-line' }));
     var labelNodes = [], hopNodes = [];
     for (var i = 0; i < n - 1; i++) {
-      var x0 = X(i), x1 = X(i + 1), mid = (x0 + x1) / 2, rise = 46;
+      var x0 = X(i), x1 = X(i + 1), mid = (x0 + x1) / 2;
       root.appendChild(svg('path', { d: 'M' + x0 + ' ' + (y - 6) + ' Q' + mid + ' ' + (y - 6 - rise * 2) + ' ' + x1 + ' ' + (y - 8), class: 'pg-nl-hop' }));
-      root.appendChild(svg('path', { d: 'M' + x1 + ' ' + (y - 6) + ' l-9 -17 l18 0 z', class: 'pg-nl-head' }));
+      root.appendChild(svg('path', { d: 'M' + x1 + ' ' + (y - 6) + ' l-' + head + ' -' + (head * 1.9) + ' l' + (head * 2) + ' 0 z', class: 'pg-nl-head' }));
       // a short hop (2 to 9) gets little unit ticks so the child can count on
       var mm = /^[+\u2212](\d+)$/.exec(m.hops[i]), d = mm ? Number(mm[1]) : 0;
       for (var u = 1; d >= 2 && d <= 9 && u < d; u++) root.appendChild(svg('line', { x1: x0 + (x1 - x0) * u / d, y1: y - 9, x2: x0 + (x1 - x0) * u / d, y2: y + 9, class: 'pg-nl-minor' }));
-      var lab = svg('text', { x: mid, y: y - 6 - rise - 12, class: 'pg-svgtext pg-nl-hoplabel', 'text-anchor': 'middle', text: m.hops[i] });
+      var lab = svg('text', { x: mid, y: yh, class: 'pg-svgtext pg-nl-hoplabel', 'text-anchor': 'middle', text: m.hops[i] });
+      if (g) lab.style.fontSize = fsH + 'px';
       root.appendChild(lab); hopNodes.push(lab);
     }
     for (var p = 0; p < n; p++) {
       var unknownPoint = m.points[p] === '?';
-      root.appendChild(svg('line', { x1: X(p), y1: y - 14, x2: X(p), y2: y + 14, class: 'pg-nl-tick' }));
-      root.appendChild(svg('circle', { cx: X(p), cy: y, r: 9, class: 'pg-nl-dot' + (unknownPoint ? ' is-unknown' : (p === 0 ? ' is-start' : '')) }));
-      var t = svg('text', { x: X(p), y: y + 50, class: 'pg-svgtext pg-nl-label' + (unknownPoint ? ' is-unknown' : ''), 'text-anchor': 'middle', text: m.points[p] });
+      root.appendChild(svg('line', { x1: X(p), y1: y - tk, x2: X(p), y2: y + tk, class: 'pg-nl-tick' }));
+      root.appendChild(svg('circle', { cx: X(p), cy: y, r: dotR, class: 'pg-nl-dot' + (unknownPoint ? ' is-unknown' : (p === 0 ? ' is-start' : '')) }));
+      var t = svg('text', { x: X(p), y: yl, class: 'pg-svgtext pg-nl-label' + (unknownPoint ? ' is-unknown' : ''), 'text-anchor': 'middle', text: m.points[p] });
+      if (g) t.style.fontSize = fsL + 'px';
       root.appendChild(t); labelNodes.push(t);
     }
     return {
@@ -465,31 +475,43 @@
     return { node: root };
   }
 
-  function groupsModel(m) {
-    var C = 40, per = m.per;
-    var pc = per <= 3 ? per : (per <= 4 ? 2 : (per <= 6 ? 3 : (per <= 8 ? 4 : 5)));
+  function groupsModel(m, g) {
+    var C = g ? 38 : 40, per = m.per, pc, lines, ppl, gap = g ? 10 : 16, pad = g ? 6 : 8, edge = g ? 8 : 10;
+    if (g) {
+      // try every arrangement of the pods and of the emoji inside a pod, keep the one that scales up biggest in the room
+      var best = null;
+      for (var a = 1; a <= per; a++) for (var b = 1; b <= m.groups; b++) {
+        var pr0 = Math.ceil(per / a), ln = Math.ceil(m.groups / b);
+        var w0 = b * (a * C + 2 * edge) + (b - 1) * gap + 2 * pad, h0 = ln * (pr0 * C + 2 * edge) + (ln - 1) * gap + 2 * pad;
+        var sc = Math.min(g.w / w0, g.h / h0, 1.5);
+        if (!best || sc > best.sc + 1e-6) best = { sc: sc, a: a, b: b };
+      }
+      pc = best.a; ppl = best.b; lines = Math.ceil(m.groups / ppl);
+    } else {
+      pc = per <= 3 ? per : (per <= 4 ? 2 : (per <= 6 ? 3 : (per <= 8 ? 4 : 5)));
+      lines = m.groups <= 4 ? 1 : 2; ppl = Math.ceil(m.groups / lines);
+    }
     var pr = Math.ceil(per / pc);
-    var podW = pc * C + 20, podH = pr * C + 20, gap = 16;
-    var lines = m.groups <= 4 ? 1 : 2, ppl = Math.ceil(m.groups / lines);
-    var W = ppl * podW + (ppl - 1) * gap + 16, H = lines * podH + (lines - 1) * gap + 16;
+    var podW = pc * C + 2 * edge, podH = pr * C + 2 * edge;
+    var W = ppl * podW + (ppl - 1) * gap + 2 * pad, H = lines * podH + (lines - 1) * gap + 2 * pad;
     var root = svgRoot(W, H, 'pg-grp');
-    for (var g = 0; g < m.groups; g++) {
-      var line = Math.floor(g / ppl), col = g % ppl;
+    for (var gi = 0; gi < m.groups; gi++) {
+      var line = Math.floor(gi / ppl), col = gi % ppl;
       // centre a short last line
       var inLine = line === lines - 1 ? m.groups - ppl * (lines - 1) : ppl;
-      var x0 = 8 + col * (podW + gap) + (ppl - inLine) * (podW + gap) / 2, y0 = 8 + line * (podH + gap);
+      var x0 = pad + col * (podW + gap) + (ppl - inLine) * (podW + gap) / 2, y0 = pad + line * (podH + gap);
       var pod = svg('g', { class: 'pg-pod' });
-      pod.appendChild(svg('rect', { x: x0, y: y0, width: podW, height: podH, rx: 20, class: 'pg-pod-box' + (g % 2 ? ' is-alt' : '') }));
+      pod.appendChild(svg('rect', { x: x0, y: y0, width: podW, height: podH, rx: g ? 14 : 20, class: 'pg-pod-box' + (gi % 2 ? ' is-alt' : '') }));
       for (var k = 0; k < per; k++) {
-        pod.appendChild(svg('text', { x: x0 + 10 + (k % pc + 0.5) * C, y: y0 + 10 + (Math.floor(k / pc) + 0.5) * C + 10, 'text-anchor': 'middle', class: 'pg-item', text: m.icon }));
+        pod.appendChild(svg('text', { x: x0 + edge + (k % pc + 0.5) * C, y: y0 + edge + (Math.floor(k / pc) + 0.5) * C + 10, 'text-anchor': 'middle', class: 'pg-item', text: m.icon }));
       }
       root.appendChild(pod);
     }
     return { node: root };
   }
 
-  function clockModel(m) {
-    var root = svgRoot(220, 220, 'pg-clock');
+  function clockModel(m, g) {
+    var root = svgRoot(220, 220, 'pg-clock' + (g ? ' is-compact' : ''));
     var cx = 110, cy = 110;
     root.appendChild(svg('circle', { cx: cx, cy: cy, r: 106, class: 'pg-clock-face' }));
     for (var i = 0; i < 60; i++) {
@@ -508,16 +530,43 @@
   }
 
   function coinLabel(c) { return c >= 100 ? '$' + (c / 100) : c + 'c'; }
-  function coinsModel(m) {
-    var row = el('div', 'pg-coins');
-    m.coins.forEach(function (c) {
-      row.appendChild(el('span', { class: 'pg-coin pg-coin-' + c, 'aria-label': dollars(c) }, [el('span', { class: 'pg-coin-val', text: coinLabel(c) })]));
+  var COIN_UNITS = { 5: 58, 10: 66, 20: 76, 50: 88, 100: 74, 200: 62 };
+  function coinsModel(m, g) {
+    function coin(c) { return el('span', { class: 'pg-coin pg-coin-' + c, 'aria-label': dollars(c) }, [el('span', { class: 'pg-coin-val', text: coinLabel(c) })]); }
+    if (!g) {
+      var row = el('div', 'pg-coins');
+      m.coins.forEach(function (c) { row.appendChild(coin(c)); });
+      return { node: row };
+    }
+    // small screens: one row, or two or three balanced rows, whichever lets the coins be drawn biggest in the room
+    var gx = 8, gy = 10, best = null;
+    for (var L = 1; L <= Math.min(3, m.coins.length); L++) {
+      var rows = [], per = Math.ceil(m.coins.length / L);
+      for (var i = 0; i < m.coins.length; i += per) rows.push(m.coins.slice(i, i + per));
+      var wMax = 0, hMax = 0;
+      rows.forEach(function (r) { var w = 0, h = 0; r.forEach(function (c) { w += COIN_UNITS[c]; h = Math.max(h, COIN_UNITS[c]); }); wMax = Math.max(wMax, w + 0); hMax += h; });
+      var gapW = (rows[0].length - 1) * gx, gapH = (rows.length - 1) * gy + 8;
+      var cs = Math.min(1.3, (g.w - gapW) / wMax, (g.h - gapH) / hMax);
+      if (!best || cs > best.cs + 0.02) best = { cs: cs, rows: rows };
+    }
+    var wrap = el('div', 'pg-coins is-rows');
+    wrap.style.setProperty('--cs', String(Math.max(0.5, best.cs).toFixed(3)));
+    best.rows.forEach(function (r) {
+      var rowEl = el('div', 'pg-coins-row');
+      r.forEach(function (c) { rowEl.appendChild(coin(c)); });
+      wrap.appendChild(rowEl);
     });
-    return { node: row };
+    return { node: wrap };
   }
 
-  function patternModel(m) {
+  function patternModel(m, g) {
     var row = el('div', 'pg-tiles'), blank = null;
+    if (g) {
+      var tw = Math.max(40, Math.min(80, Math.floor((g.w - 5 * 6) / 6)));
+      row.style.setProperty('--tw', tw + 'px'); row.style.setProperty('--tf', Math.round(Math.max(20, Math.min(32, tw * 0.44))) + 'px');
+      row.style.setProperty('--th', Math.round(Math.min(g.h, tw * 1.2, 84)) + 'px');
+      row.classList.add('is-compact');
+    }
     m.tiles.forEach(function (v) {
       var t = el('span', { class: 'pg-tile' + (v === null ? ' is-blank' : ''), text: v === null ? '?' : String(v) });
       if (v === null) blank = t;
@@ -526,13 +575,13 @@
     return { node: row, reveal: function (txt) { if (blank) { blank.textContent = txt; blank.classList.remove('is-blank'); blank.classList.add('is-revealed'); } } };
   }
 
-  function renderModel(m) {
-    if (m.type === 'numberline') return numberLine(m);
+  function renderModel(m, g) {
+    if (m.type === 'numberline') return numberLine(m, g);
     if (m.type === 'array') return arrayModel(m);
-    if (m.type === 'groups') return groupsModel(m);
-    if (m.type === 'clock') return clockModel(m);
-    if (m.type === 'coins') return coinsModel(m);
-    return patternModel(m);
+    if (m.type === 'groups') return groupsModel(m, g);
+    if (m.type === 'clock') return clockModel(m, g);
+    if (m.type === 'coins') return coinsModel(m, g);
+    return patternModel(m, g);
   }
 
   // What "Read it to me" says: the story, anything only the picture shows, then the question.
@@ -593,7 +642,32 @@
       var nextBtn = el('button', { class: 'btn btn-primary pg-next', type: 'button', hidden: true, dataset: { act: 'pg-next' }, onClick: onNext, text: 'Next ➜' });
       var foot = el('div', 'pg-foot', [explain, nextBtn]);
       var main = el('div', 'pg-main', [card, modelBox, qrow, opts, foot]);
-      root.appendChild(el('div', 'pg', [trail, main]));
+      var pgEl = el('div', 'pg', [trail, main]);
+      root.appendChild(pgEl);
+
+      /* On phones and small tablets the picture is drawn to the room it has (measured here), so its labels stay a readable size. */
+      var wasCompact = false;
+      function compactNow() { var c = SQ.ui.sizeClass && SQ.ui.sizeClass(); return c === 'phone' || c === 'short'; }
+      function drawModel() {
+        var p = round.pages[pi], g = null, inn = el('div', 'pg-model-in');
+        modelBox.innerHTML = '';
+        modelBox.setAttribute('data-model', p.model.type);
+        pgEl.setAttribute('data-model', p.model.type);
+        modelBox.appendChild(inn);
+        wasCompact = compactNow();
+        if (wasCompact) {
+          var cs = getComputedStyle(inn);
+          g = { w: inn.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), h: inn.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+          if (!(g.w > 120)) g.w = 300;
+          if (!(g.h > 60)) g.h = 150;
+        }
+        curModel = renderModel(p.model, g);
+        inn.appendChild(curModel.node);
+        if (answered && curModel.reveal) curModel.reveal(p.options[p.answer]);
+      }
+      function relayout() { if (!dead && (wasCompact || compactNow())) drawModel(); }
+      window.addEventListener('resize', relayout);
+      window.addEventListener('sq:sizeclass', relayout);
 
       function showPage() {
         var p = round.pages[pi];
@@ -603,16 +677,16 @@
         pageText.textContent = p.text; textBox.scrollTop = 0;
         qEl.textContent = p.q;
         explain.hidden = true; nextBtn.hidden = true;
-        curModel = renderModel(p.model);
-        modelBox.innerHTML = '';
-        modelBox.setAttribute('data-model', p.model.type);
-        modelBox.appendChild(el('div', 'pg-model-in', [curModel.node]));
+        pgEl.classList.remove('is-answered');
         opts.innerHTML = '';
+        // short answers share one row on a small screen; long ones ("quarter past 3") get a roomier arrangement
+        opts.setAttribute('data-fit', p.options.some(function (o) { return o.length > 8; }) ? 'wrap' : 'row');
         p.options.forEach(function (txt, i) {
           var b = el('button', { class: 'btn pg-opt', type: 'button', text: txt, dataset: { i: i }, onClick: function () { onOpt(i); } });
           opts.appendChild(b);
         });
         card.classList.remove('anim-fade-in'); void card.offsetWidth; card.classList.add('anim-fade-in');
+        drawModel();
       }
 
       function hop(toIdx) {
@@ -644,18 +718,20 @@
           api.setProgress(right, total, 'pages');
           if (curModel && curModel.reveal) curModel.reveal(p.options[i]);
           explain.hidden = false; explain.textContent = p.explain;
+          pgEl.classList.add('is-answered');
           nodes[pi].classList.add('is-done');
           nodes[pi].querySelector('.pg-num').textContent = '✓';
           hop(pi + 1);
           if (pi >= total - 1) {
             chest.classList.add('is-open', 'anim-bounce');
-            nextBtn.textContent = 'Open the chest! 🎁';
+            nextBtn.textContent = 'Open the chest!\u00a0🎁';
             nextBtn.hidden = false;
             later(function () { api.complete({ mistakes: mistakes }); }, 2600);
           } else {
             nextBtn.textContent = 'Next ➜';
             nextBtn.hidden = false;
           }
+          if (compactNow()) drawModel();   // the explanation changed how much room the picture has
         } else {
           mistakes++;
           api.sfx('wrong');
@@ -679,6 +755,8 @@
 
       return function cleanup() {
         dead = true;
+        window.removeEventListener('resize', relayout);
+        window.removeEventListener('sq:sizeclass', relayout);
         timers.forEach(clearTimeout);
         SQ.speech.stop();
       };

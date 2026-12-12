@@ -1,6 +1,6 @@
 // Number Quest Treasure Trail (pages) browser test. Run: node tests/pages.test.mjs
 // Starts its own static server and headless Chrome (CDP) on reserved ports, and kills only those.
-// Env: SQ_PAGES_PORT (default 8342), SQ_PAGES_CDP (default 9452).
+// Env: SQ_PAGES_PORT (default 8342), SQ_PAGES_CDP (default 9452). The phone and short-screen runs at the end reuse the same ports after the first Chrome is closed.
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +43,14 @@ async function main() {
     if (d.method === 'Network.loadingFailed') problems.push('request failed: ' + d.params.errorText + ' ' + d.params.requestId);
     if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) problems.push('HTTP ' + d.params.response.status + ' ' + d.params.response.url);
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // no call can hang the suite: a CDP call with no reply in 25 s fails, naming it; a closed socket fails every call still waiting
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    const t = setTimeout(() => { pending.delete(i); rej(new Error(`CDP ${method} got no reply in 25s ${JSON.stringify(params).slice(0, 100)}`)); }, 25000);
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('CDP socket closed (Chrome went away) while a call was waiting')); pending.clear(); };
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(() => { ${/\breturn\b/.test(expr) ? expr : 'return (' + expr + ')'} })()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text));
@@ -161,6 +168,7 @@ async function main() {
   const types = new Set(found.cases.map((c) => c.type));
   ok(['numberline', 'array', 'groups', 'clock', 'coins', 'pattern'].every((t) => types.has(t)), 'pages: every model type is generated: ' + [...types].join(', '));
   console.log(`  ${found.cases.length} page flavours to check`);
+  if (process.env.SQ_PAGES_PHONE_ONLY) { ws.close(); cleanup(); await sleep(1500); await phoneRuns(found); console.log(failures ? `\n${failures} FAILED (phone runs only)` : '\nALL PASSED (phone runs only)'); return; }   // debug: skip the regular sweeps
 
   /* ---------- model checks in the DOM ---------- */
   const domModel = (pg) => {
@@ -332,8 +340,139 @@ async function main() {
   }
 
   ok(problems.length === 0, 'zero console errors and failed requests' + (problems.length ? ': ' + problems.join(' | ') : ''));
-  console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   ws.close();
+  cleanup();
+  await sleep(1500);
+  if (!process.env.SQ_PAGES_NO_PHONE) await phoneRuns(found);
+  console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
+}
+
+/* =====================================================================================================================
+   Phones and short landscape screens: 390x660 and 360x600 (phone), 960x540 (short). A second Chrome from the shared harness, with touch
+   emulation and STRICT taps: every tap is a real touch, checked to land on the element, and nothing is scrolled by script.
+   ===================================================================================================================== */
+async function phoneRuns(found) {
+  const { startHarness } = await import('./lib/harness.mjs');
+  const h = await startHarness({ httpPort: HTTP_PORT, cdpPort: CDP_PORT, userData: '/tmp/chrome-nq-pages-phone', shotDir });
+  const { evalJs, click, wait, nav, size, setStrict } = h;
+  const PHONES = [[390, 660], [360, 600], [960, 540]];
+  const purl = (isl, seed) => `${h.BASE}?play=pages:${isl}&seed=${seed}&unlock=1`;
+  const getRound = () => evalJs(`JSON.parse(JSON.stringify(SQ.debug.round))`);
+
+  /* the rules for a small screen, checked in the page: everything on screen with nothing scrolling, nothing overlapping, type and taps big enough,
+     and every picture readable (clock 150px across, labels 16px and apart, countable arrays, coins and tiles with room) */
+  const report = () => evalJs(`
+    const out = [], vw = innerWidth, vh = innerHeight, R = (e) => e.getBoundingClientRect(), cls = (e) => (e.getAttribute('class') || e.tagName).split(' ')[0];
+    const vis = (e) => { const r = R(e); if (!(r.width > 0 && r.height > 0)) return false; for (let a = e; a && a.nodeType === 1; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === 'none' || c.visibility === 'hidden' || a.hidden) return false; } return true; };
+    const on = (e) => { const r = R(e); return r.left >= -1 && r.top >= -1 && r.right <= vw + 1 && r.bottom <= vh + 1; };
+    const body = document.querySelector('.round-body'); if (!body) return ['no round body'];
+    if (body.scrollHeight > body.clientHeight + 1 || body.scrollWidth > body.clientWidth + 1) out.push('the game area scrolls ' + body.scrollWidth + 'x' + body.scrollHeight + ' in ' + body.clientWidth + 'x' + body.clientHeight);
+    if (document.documentElement.scrollHeight > vh + 1 || document.documentElement.scrollWidth > vw + 1) out.push('the page scrolls');
+    const answered = document.querySelector('.pg').classList.contains('is-answered');
+    const blocks = ['.pg-trail', '.pg-badge', answered ? '.pg-explain' : '.pg-textbox', '.pg-model', '.pg-q', '.pg-opts', '.read-btn', '.pg-next'].map((s) => [s, document.querySelector(s)]).filter(([s, e]) => e && vis(e));
+    blocks.forEach(([s, e]) => { if (!on(e)) out.push('not fully on screen: ' + s + ' ' + [R(e).left, R(e).top, R(e).right, R(e).bottom].map(Math.round)); });
+    for (let i = 0; i < blocks.length; i++) for (let j = i + 1; j < blocks.length; j++) {
+      const a = R(blocks[i][1]), b = R(blocks[j][1]);
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push('overlap: ' + blocks[i][0] + ' and ' + blocks[j][0]);
+    }
+    if (answered) { if (!vis(document.querySelector('.pg-explain')) || !vis(document.querySelector('.pg-next'))) out.push('answered but no explanation or Next'); }
+    const opts = [...document.querySelectorAll('.pg-opt')]; if (opts.length !== 3 || !opts.every((o) => vis(o) && on(o))) out.push('the three answers are not all on screen');
+    for (let i = 0; i + 1 < opts.length; i++) { const a = R(opts[i]), b = R(opts[i + 1]); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push('overlap: answer buttons'); }
+    ['.pg-opt', '.read-btn', '.pg-next'].forEach((s) => document.querySelectorAll(s).forEach((e) => { if (vis(e) && (R(e).height < 43.5 || R(e).width < 43.5)) out.push('tap target under 44px: ' + s + ' ' + R(e).width.toFixed(0) + 'x' + R(e).height.toFixed(0)); }));
+    // type
+    [...document.querySelectorAll('.pg *')].forEach((e) => {
+      if (e.closest('svg') || !vis(e)) return;
+      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) return;
+      const fs = parseFloat(getComputedStyle(e).fontSize);
+      if (/[A-Za-z0-9]/.test(e.textContent) && fs < 15.99) out.push('font under 16px: ' + cls(e) + ' ' + fs);
+      if (e.matches('.pg-q, .pg-opt, .pg-text') && fs < 17.99) out.push('font under 18px: ' + cls(e) + ' ' + fs);
+      if (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 2) { if (!e.closest('.sq-scroll') && !e.matches('.pg-pip') && getComputedStyle(e).display !== 'inline') out.push('text clipped: ' + cls(e) + ' ' + e.scrollWidth + 'x' + e.scrollHeight + ' in ' + e.clientWidth + 'x' + e.clientHeight); }
+    });
+    // the picture
+    const box = R(document.querySelector('.pg-model')), type = document.querySelector('.pg-model').dataset.model;
+    document.querySelectorAll('.pg-model-in *').forEach((e) => { if (!vis(e)) return; const r = R(e); if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1) out.push('picture part outside its box: ' + cls(e)); });
+    const sv = document.querySelector('.pg-model svg');
+    const eff = (t) => parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM().a;
+    if (sv) {
+      const s = R(sv);
+      sv.querySelectorAll('text').forEach((t) => { if (eff(t) < 15.99) out.push('picture label "' + t.textContent + '" is ' + eff(t).toFixed(1) + 'px'); });
+      if (type === 'clock') { const d = Math.min(s.width, s.height); if (d < 149.5) out.push('clock is only ' + d.toFixed(0) + 'px across'); }
+      if (type === 'array' || type === 'groups') { const it = sv.querySelector('.pg-item'), f = eff(it); if (f < 14) out.push('counting emoji are only ' + f.toFixed(1) + 'px'); }
+      if (type === 'numberline') {
+        const ts = [...sv.querySelectorAll('text')].map((t) => R(t));
+        for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) if (Math.min(ts[i].right, ts[j].right) - Math.max(ts[i].left, ts[j].left) > 0.5 && Math.min(ts[i].bottom, ts[j].bottom) - Math.max(ts[i].top, ts[j].top) > 0.5) out.push('number line labels collide');
+        ts.forEach((r) => { if (r.left < s.left - 1 || r.right > s.right + 1) out.push('number line label outside the picture'); });
+      }
+    }
+    if (type === 'coins') {
+      const cs = [...document.querySelectorAll('.pg-coin')], rs = cs.map(R);
+      cs.forEach((c, i) => { if (rs[i].width < 34) out.push('coin only ' + rs[i].width.toFixed(0) + 'px'); const v = c.querySelector('.pg-coin-val'); if (parseFloat(getComputedStyle(v).fontSize) < 15.99) out.push('coin value under 16px'); if (v.scrollWidth > v.clientWidth + 1 || R(v).width > rs[i].width - 4) out.push('coin value does not fit its coin'); });
+      for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) if (Math.min(rs[i].right, rs[j].right) - Math.max(rs[i].left, rs[j].left) > 1 && Math.min(rs[i].bottom, rs[j].bottom) - Math.max(rs[i].top, rs[j].top) > 1) out.push('coins overlap');
+    }
+    if (type === 'pattern') {
+      const ts = [...document.querySelectorAll('.pg-tile')].map(R);
+      if (ts.length !== 6 || ts.some((r) => r.width < 40)) out.push('pattern tiles under 40px or not six');
+      for (let i = 0; i + 1 < ts.length; i++) if (ts[i + 1].left < ts[i].right - 0.5) out.push('pattern tiles overlap');
+      document.querySelectorAll('.pg-tile').forEach((t) => { if (t.scrollWidth > t.clientWidth + 1) out.push('pattern tile text clipped'); });
+    }
+    return out;`);
+  const reportOk = async (label) => { const rep = await report(); ok(rep.length === 0, 'phone layout: ' + label + (rep.length ? '  -> ' + [...new Set(rep)].slice(0, 4).join(' | ') : '')); };
+
+  try {
+    /* ---------- every flavour of page, question and answered, at each phone size (setup by script, only the layout is judged) ---------- */
+    for (const [w, hh] of PHONES) {
+      await size(w, hh); setStrict(false);
+      for (const c of found.cases) {
+        const label = `${w}x${hh} island ${c.isl} ${c.kind} (${c.type}, ${c.v}, seed ${c.seed})`;
+        await nav(purl(c.isl, c.seed), 350);
+        await evalJs(`return (async () => { const R = SQ.debug.round; for (let k = 0; k < ${c.i}; k++) { document.querySelector('.pg-opt[data-i="' + R.pages[k].answer + '"]').click(); await new Promise((r) => setTimeout(r, 150)); document.querySelector('[data-act="pg-next"]').click(); await new Promise((r) => setTimeout(r, 150)); } return 1; })()`);
+        await sleep(250);
+        await reportOk(label + ' question');
+        const pg = (await getRound()).pages[c.i];
+        await evalJs(`document.querySelector('.pg-opt[data-i="${pg.answer}"]').click(); return 1`); await sleep(500);
+        await reportOk(label + ' answered');
+        if (w === 360) {
+          await evalJs(`document.documentElement.classList.add('widefont'); return 1`); await sleep(200);
+          await reportOk(label + ' answered widefont');
+          await evalJs(`document.documentElement.classList.remove('widefont'); return 1`);
+        }
+      }
+    }
+
+    /* ---------- full plays by real touches only: a perfect round and a round with misses, on each island ---------- */
+    async function play(w, hh, isl, seed, mode) {
+      await size(w, hh); setStrict(true);
+      await nav(purl(isl, seed));
+      const r = await getRound(), tag = `${w}x${hh} island ${isl} ${mode}`;
+      ok(await evalJs(`document.querySelectorAll('.pg-stone').length === 4 && !!document.querySelector('.pg-chest') && !!document.querySelector('.pg-pip')`), `${tag}: trail has 4 stones, chest, Pip`);
+      let misses = 0;
+      for (let pi = 0; pi < 4; pi++) {
+        const p = r.pages[pi];
+        ok(await evalJs(`document.querySelector('.pg-badge').textContent === ${JSON.stringify(p.kind)} && [...document.querySelectorAll('.pg-opt')].map((b) => b.textContent).join('|') === ${JSON.stringify(p.options.join('|'))} && document.querySelector('.pg-q').textContent === ${JSON.stringify(p.q)}`), `${tag} p${pi}: badge ${p.kind}, question and 3 options shown`);
+        await reportOk(`${tag} p${pi} question`);
+        if (mode === 'misses' && pi < 3) {
+          const wrong = [0, 1, 2].find((i) => i !== p.answer);
+          await click(`.pg-opt[data-i="${wrong}"]`);
+          misses++;
+          ok(await evalJs(`!!document.querySelector('.nudge') && document.querySelector('.nudge-bubble').textContent === ${JSON.stringify(p.hint)}`), `${tag} p${pi}: the miss nudges with the hint`);
+          await sleep(600);
+          ok(await evalJs(`const b = document.querySelector('.pg-opt[data-i="${wrong}"]'); return b.disabled && b.classList.contains('pg-dim') && document.querySelector('.pg-explain').hidden && !document.querySelector('.pg-opt[data-i="${p.answer}"]').disabled`), `${tag} p${pi}: the wrong answer dims, play continues`);
+          if (pi === 0) await h.shot(`pages-phone-${w}x${hh}-miss-${isl}.png`);
+        }
+        await click(`.pg-opt[data-i="${p.answer}"]`);
+        ok(await evalJs(`document.querySelector('.pg-opt[data-i="${p.answer}"]').classList.contains('is-right') && !document.querySelector('.pg-explain').hidden && !document.querySelector('.pg-next').hidden && document.querySelector('.round-progress').textContent.includes('${pi + 1} of 4')`), `${tag} p${pi}: right answer, explanation, Next, progress`);
+        await sleep(500);
+        await reportOk(`${tag} p${pi} answered`);
+        ok(await evalJs(pi < 3 ? `!!document.querySelectorAll('.pg-stone')[${pi + 1}].querySelector('.pg-pip')` : `!!document.querySelector('.pg-chest .pg-pip')`), `${tag} p${pi}: Pip moved on`);
+        await click('[data-act="pg-next"]', undefined, 350);
+      }
+      await wait(`!!document.querySelector('[data-overlay="result"]')`, 'result ' + tag, 9000); await sleep(300);
+      const n = await evalJs(`document.querySelectorAll('[data-overlay="result"] .big-stars span:not(.is-empty)').length`);
+      if (mode === 'perfect') ok(n === 3, `${tag}: 3 stars (got ${n})`); else ok(n === 1, `${tag}: ${misses} misses, 1 star (got ${n})`);
+    }
+    for (const [w, hh] of PHONES) for (let isl = 0; isl < 3; isl++) { await play(w, hh, isl, 7, 'perfect'); await play(w, hh, isl, 11, 'misses'); }
+    ok(h.problems.length === 0, 'phone runs: zero console errors and failed requests' + (h.problems.length ? ': ' + h.problems.join(' | ') : ''));
+  } finally { h.cleanup(); }
 }
 
 main().catch((e) => { console.log('ERROR ' + e.message); failures++; }).finally(() => { cleanup(); process.exit(failures ? 1 : 0); });

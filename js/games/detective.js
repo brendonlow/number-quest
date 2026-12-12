@@ -435,6 +435,7 @@
       var explain = el('div', { class: 'dt-explain panel anim-fade-in', hidden: true });
       var solvedBox = el('div', { class: 'dt-solved panel anim-fade-in', hidden: true });
       var readBtn = SQ.ui.readButton(function () { return readText(round, qi); });
+      readBtn.setAttribute('aria-label', 'Read it to me');
       var nextBtn = el('button', { class: 'btn btn-primary dt-next', type: 'button', hidden: true, dataset: { act: 'dt-next' }, onClick: onNext, text: 'Next ▶' });
 
       var list = SQ.ui.scroller(el('div', 'dt-list'));
@@ -451,7 +452,8 @@
         instr, optsBox, hint, explain, solvedBox,
         el('div', 'dt-actions', [readBtn, nextBtn])
       ]);
-      root.appendChild(el('div', 'dt', [story, side]));
+      var dtRoot = el('div', 'dt', [story, side]);
+      root.appendChild(dtRoot);
 
       function setStep(n) {
         stepText.textContent = n === 1 ? 'Step 1: Find the clues' : 'Step 2: Which sum solves it?';
@@ -464,6 +466,7 @@
 
       function showQuestion() {
         q = round.questions[qi];
+        dtRoot.classList.remove('is-right');
         phase = 'clues'; qMiss = 0; sMiss = 0; foundN = 0;
         qText.textContent = q.q;
         setStep(1); refreshClues(); stepHead.hidden = false;
@@ -511,7 +514,7 @@
           row.classList.remove('anim-shake'); void row.offsetWidth; row.classList.add('anim-shake');
           api.sfx('wrong');
           var hasNum = /\d/.test(round.sentences[i]);
-          api.nudge(qMiss === 1 ? (hasNum ? 'We do not need that number for this question.' : 'That sentence has no numbers. Look for numbers!') : q.hintClue);
+          api.nudge(qMiss === 1 ? (hasNum ? 'We do not need that number for this question.' : 'That sentence has no numbers. Look for numbers!') : q.hintClue, qMiss === 1 ? undefined : { inline: true });
           showHint(q.hintClue);
         }
       }
@@ -521,7 +524,7 @@
         var b = optBtns[o];
         if (b.classList.contains('is-tried')) return;
         if (o === q.answer) {
-          phase = 'right';
+          phase = 'right'; dtRoot.classList.add('is-right');
           b.classList.add('is-right');
           b.appendChild(el('span', { class: 'dt-tick', text: '✔' }));
           optBtns.forEach(function (x, n) { if (n !== o) x.classList.add('is-dim'); });
@@ -545,7 +548,7 @@
           b.classList.add('is-tried');
           b.classList.remove('anim-shake'); void b.offsetWidth; b.classList.add('anim-shake');
           api.sfx('wrong');
-          api.nudge(q.whyNot[o]);
+          api.nudge(q.whyNot[o], { inline: true });   // showHint below prints the same line under the options
           showHint(q.whyNot[o] + (sMiss >= 2 ? ' ' + q.hintSum : ''));
         }
       }

@@ -405,6 +405,7 @@
       var readAll = SQ.ui.readButton(function () {
         return readAllText(round, function (i) { return recs[i].state === 'fixed'; });
       });
+      readAll.setAttribute('aria-label', 'Read it to me');
       var side = el('div', 'wr-side', [bolt, say, count, readAll]);
 
       function boltSays(text) {
@@ -414,7 +415,12 @@
       function wobble(n) { n.classList.remove('anim-shake'); void n.offsetWidth; n.classList.add('anim-shake'); later(function () { n.classList.remove('anim-shake'); }, 450); }
 
       /* ---- the six line cards ---- */
-      var grid = el('div', 'wr-lines');
+      var grid = SQ.ui.scroller(el('div', 'wr-lines'));
+      // On a phone or short screen the list may scroll inside itself (a .sq-scroll panel) when the fix picker leaves it little room;
+      // in the regular layout it is a plain grid exactly as before.
+      function syncScroll() { grid.classList.toggle('sq-scroll', SQ.ui.sizeClass() === 'phone' || SQ.ui.sizeClass() === 'short'); }
+      syncScroll();
+      window.addEventListener('sq:sizeclass', syncScroll);
       lines.forEach(function (l, i) {
         var val = el('span', { class: 'wr-val', text: l.shown });
         var text = el('span', 'wr-text', [document.createTextNode(l.before), val, document.createTextNode(l.after)]);
@@ -438,6 +444,7 @@
       function dockIdle(text) {
         dock.innerHTML = '';
         dock.classList.remove('is-fix');
+        if (wrap) wrap.classList.remove('is-fixing');
         dock.appendChild(el('div', { class: 'wr-idle', text: text }));
       }
       function openFix(i) {
@@ -446,8 +453,10 @@
         recs.forEach(function (o, k) { o.card.classList.toggle('is-selected', k === i && o.state === 'open'); });
         dock.innerHTML = '';
         dock.classList.add('is-fix');
+        if (wrap) wrap.classList.add('is-fixing');   // phone: the header's Read it to me hides while the picker has its own
         var blank = el('span', { class: 'wr-blank', 'aria-label': 'blank' });
         var read = SQ.ui.readButton(function () { return fixReadText(l); });
+        read.setAttribute('aria-label', 'Read this line to me');
         dock.appendChild(el('div', 'wr-fix-head', [el('div', { class: 'wr-fix-line', dataset: { role: 'fix-line' } }, [document.createTextNode(l.before), blank, document.createTextNode(l.after)]), read]));
         dock.appendChild(el('div', { class: 'wr-fix-q', text: 'What should it be?' }));
         var row = el('div', 'wr-options');
@@ -533,6 +542,7 @@
 
       return function cleanup() {
         dead = true;
+        window.removeEventListener('sq:sizeclass', syncScroll);
         timers.forEach(clearTimeout);
         SQ.speech.stop();
       };

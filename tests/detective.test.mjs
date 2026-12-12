@@ -42,7 +42,14 @@ async function main() {
     if (d.method === 'Network.loadingFailed') problems.push('request failed: ' + d.params.errorText + ' ' + d.params.requestId);
     if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) problems.push('HTTP ' + d.params.response.status + ' ' + d.params.response.url);
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // no call can hang the suite: a CDP call with no reply in 25 s fails, naming it; a closed socket fails every call still waiting
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    const t = setTimeout(() => { pending.delete(i); rej(new Error(`CDP ${method} got no reply in 25s ${JSON.stringify(params).slice(0, 100)}`)); }, 25000);
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('CDP socket closed (Chrome went away) while a call was waiting')); pending.clear(); };
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(() => { ${/\breturn\b/.test(expr) ? expr : 'return (' + expr + ')'} })()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text));
@@ -236,8 +243,72 @@ async function main() {
   }
 
   ok(problems.length === 0, 'zero console errors and failed requests' + (problems.length ? ': ' + problems.join(' | ') : ''));
-  console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   ws.close();
 }
 
-main().catch((e) => { console.log('ERROR ' + e.message); failures++; }).finally(() => { cleanup(); process.exit(failures ? 1 : 0); });
+/* ------------------------------------------------------------------------------------------------ phone run */
+// A second Chrome (NQ_DET_PHONE_PORT / NQ_DET_PHONE_CDP, default 8347 / 9457) with touch emulation and the harness's STRICT mode: every tap is a real
+// touch and must land on something on screen that a finger would really hit; nothing is scrolled programmatically.
+async function phoneRun() {
+  const { startHarness } = await import('./lib/harness.mjs');
+  const h = await startHarness({ httpPort: process.env.NQ_DET_PHONE_PORT || '8347', cdpPort: process.env.NQ_DET_PHONE_CDP || '9457', userData: '/tmp/chrome-nq-det-phone', shotDir: path.join(shotDir, 'phone') });
+  const { BASE: PB, evalJs: ev, wait: wt, click: tap, size: setSize, nav: go } = h;
+  const getR = () => ev(`JSON.parse(JSON.stringify(SQ.debug.round))`);
+  const nudgeUp = () => ev(`!!document.querySelector('.nudge')`);
+  // a nudge can sit over the top of the game for 3.6 s: a child taps it away, so does the test (a real tap)
+  const clearNudge = async () => { if (h.cur.cls === 'phone' && await nudgeUp()) {   // on short the nudge sits in the top bar, not over the game
+    await tap('.nudge'); await wt(`!document.querySelector('.nudge')`, 'nudge dismissed', 3000); } };
+  const waitOptsP = () => wt(`document.querySelectorAll('.dt-opt').length===3`, 'options');
+  const optsFit = () => ev(`const o=[...document.querySelectorAll('.dt-opt')].map(e=>e.getBoundingClientRect()); return o.length===3 && o.every(r=>r.height>=44 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && r.top>=0 && parseFloat(getComputedStyle(document.querySelector('.dt-opt')).fontSize)>=18)`);
+  async function playPhone(w, hh, i, mode) {
+    const tag = `phone ${w}x${hh} island ${i} ${mode}`;
+    await go(`${PB}?play=detective:${i}&unlock=1&seed=7`);
+    const r = await getR();
+    ok(await ev(`SQ.ui.sizeClass()===${JSON.stringify(h.cur.cls)} && document.querySelectorAll('.dt-row').length===${r.sentences.length}`), `${tag}: ${h.cur.cls} layout, one card per sentence`);
+    let missed = 0;
+    for (let qi = 0; qi < 3; qi++) {
+      const q = r.questions[qi];
+      if (mode === 'misses' && qi < 2) {
+        const wrong = r.sentences.map((_, n) => n).find((n) => !q.need.includes(n));
+        await tap(`.dt-row[data-i="${wrong}"]`); missed++;
+        ok(await ev(`!!document.querySelector('.nudge') && !document.querySelector('.dt-hint').hidden && document.querySelectorAll('.dt-row.is-found').length===0`), `${tag} q${qi}: a wrong sentence nudges and shows the hint inline`);
+        ok(await ev(`const hr=document.querySelector('.dt-hint').getBoundingClientRect(); return hr.bottom<=innerHeight && hr.top>=0`), `${tag} q${qi}: the hint is fully on screen`);
+        await clearNudge();
+      }
+      for (const n of q.need) { await tap(`.dt-row[data-i="${n}"]`); await clearNudge(); }
+      await waitOptsP();
+      ok(await optsFit(), `${tag} q${qi}: all three options are on screen, 44px or more tall, 18px text`);
+      if (mode === 'misses' && qi < 2) {
+        const wrong = [0, 1, 2].filter((n) => n !== q.answer)[qi % 2];
+        await tap(`.dt-opt[data-o="${wrong}"]`); missed++;
+        // inline-hint rule: on a phone the hint is printed under the options, so Pip's bubble is NOT shown (sound and mistake count still happen); on short it is
+        ok(await ev(`(${h.cur.cls === 'phone'} ? !document.querySelector('.nudge') : !!document.querySelector('.nudge')) && !document.querySelector('.dt-hint').hidden && document.querySelector('.dt-hint').textContent.includes(${JSON.stringify(q.whyNot[wrong])}) && document.querySelector('.dt-opt[data-o="${wrong}"]').classList.contains('is-tried')`), `${tag} q${qi}: a wrong sum shows the hint inline` + (h.cur.cls === 'phone' ? ' with no overlay bubble' : ' and nudges') + ' and dims the option');
+        ok(await optsFit(), `${tag} q${qi}: the options are still all on screen with the hint showing`);
+        await clearNudge();
+      }
+      await tap(`.dt-opt[data-o="${q.answer}"]`);
+      ok(await ev(`document.querySelector('.dt-opt[data-o="${q.answer}"]').classList.contains('is-right') && !document.querySelector('.dt-explain').hidden && document.querySelector('.round-progress').textContent.includes('${qi + 1} of 3')`), `${tag} q${qi}: right sum is green, explanation shown, progress advances`);
+      if (qi < 2) {
+        ok(await ev(`const n=document.querySelector('[data-act="dt-next"]').getBoundingClientRect(), e=document.querySelector('.dt-explain').getBoundingClientRect(); return n.bottom<=innerHeight && n.height>=44 && e.bottom<=innerHeight`), `${tag} q${qi}: explanation and Next are on screen`);
+        await tap('[data-act="dt-next"]');
+        ok(await ev(`document.querySelector('.dt-q').textContent===${JSON.stringify(r.questions[qi + 1].q)} && document.querySelectorAll('.dt-opt').length===0`), `${tag} q${qi}: Next shows the next question fresh`);
+      }
+    }
+    ok(await ev(`document.querySelector('.dt-solved').textContent.includes('Case solved!')`), `${tag}: Case solved! line`);
+    await wt(`!!document.querySelector('[data-overlay="result"]')`, 'result ' + tag, 9000); await sleep(200);
+    const st = await ev(`document.querySelectorAll('[data-overlay="result"] .big-stars span:not(.is-empty)').length`);
+    const want = missed === 0 ? 3 : (missed <= 2 ? 2 : 1);   // the app's rule: 0 misses 3 stars, 1-2 two, more one
+    ok(st === (mode === 'perfect' ? 3 : want), `${tag}: ${mode === 'perfect' ? 3 : want} stars (got ${st})`);
+  }
+  try {
+    for (const [w, hh] of [[390, 660], [360, 600], [960, 540]]) {
+      await setSize(w, hh);
+      console.log(`\nPhone run: ${w}x${hh}, touch, strict`);
+      ok(h.cur.strict, `${w}x${hh}: strict mode is on`);
+      for (let i = 0; i < 3; i++) { await playPhone(w, hh, i, 'perfect'); await playPhone(w, hh, i, 'misses'); }
+    }
+    ok(h.problems.length === 0, 'phone run: zero console errors and failed requests' + (h.problems.length ? ': ' + h.problems.join(' | ') : ''));
+  } finally { h.cleanup(); }
+}
+
+main().then(phoneRun).catch((e) => { console.log('ERROR ' + (e && e.stack || e)); failures++; }).finally(() => { console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED'); cleanup(); process.exit(failures ? 1 : 0); });

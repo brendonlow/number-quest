@@ -4,8 +4,13 @@
 //         12-coin counter cap, removing a coin by tap, and dragging items back to the tray.
 // Part 2: layout matrix (5 viewports x widefont on/off x 3 islands x every job and state): nothing clipped, overlapping
 //         or off screen; fonts >= 18px, instruction >= 22px, tap targets >= 56px.
+// Part 3 (phones and small tablets, own Chrome on NQ_BUILD_PHONE_PORT / NQ_BUILD_PHONE_CDP, default 8348 / 9458): at 390x660, 360x600 and 960x540
+//         with touch emulation and STRICT mode (every tap and drag is a real touch on something visible, nothing is scrolled by the test): a
+//         perfect run by real touch drags (3 stars), a run with a wrong Check first on each job (the note states what is there now, 1 star),
+//         a whole round by taps only, a drag probe (the item follows the finger, nothing scrolls), and layout checks of every state.
 // Screenshots go to .shots/build-<island>-<job>-<state>[-p].png
 import { spawn } from 'node:child_process';
+import { startHarness } from './lib/harness.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -26,7 +31,8 @@ const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chro
 
 let failures = 0;
 const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!cond) failures++; };
-const cleanup = () => { try { chrome.kill(); } catch {} try { server.kill(); } catch {} };
+let h2 = null;
+const cleanup = () => { try { chrome.kill(); } catch {} try { server.kill(); } catch {} try { h2 && h2.cleanup(); } catch {} };
 
 // ---------- the test's own money / coin helpers (independent of the game) ----------
 const money = (c) => (c < 100 ? c + 'c' : '$' + (c / 100).toFixed(2).replace(/\.00$/, ''));
@@ -62,7 +68,14 @@ async function main() {
     if (d.method === 'Network.loadingFailed') problems.push('request failed: ' + d.params.errorText + ' ' + d.params.requestId);
     if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) problems.push('HTTP ' + d.params.response.status + ' ' + d.params.response.url);
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // no call can hang the suite: a CDP call with no reply in 25 s fails, naming it; a closed socket fails every call still waiting
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    const t = setTimeout(() => { pending.delete(i); rej(new Error(`CDP ${method} got no reply in 25s ${JSON.stringify(params).slice(0, 100)}`)); }, 25000);
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('CDP socket closed (Chrome went away) while a call was waiting')); pending.clear(); };
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(() => { ${/\breturn\b/.test(expr) ? expr : 'return (' + expr + ')'} })()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text) + ' in ' + expr.slice(0, 120));
@@ -116,6 +129,7 @@ async function main() {
   /* ---------- in-page layout check: returns a list of problems ---------- */
   const LAYOUT_JS = `
     const out = []; const W = innerWidth, H = innerHeight;
+    if (SQ.ui.sizeClass() !== 'regular' || visualViewport.scale !== 1) out.push('size class is ' + SQ.ui.sizeClass() + ', zoom ' + visualViewport.scale + ' in ' + W + 'x' + H);
     const wrap = document.querySelector('.bd-wrap'); if (!wrap) return ['no .bd-wrap'];
     const R = (e) => e.getBoundingClientRect();
     const vis = (e) => { const r = R(e); return r.width > 0 && r.height > 0; };
@@ -440,9 +454,245 @@ async function main() {
   await click('[data-act="close"]', 400);
   ok(await evalJs(`!!document.querySelector('.map-screen')`), 'closing a Build It round mid-game returns to the map');
 
+
+  /* ================= PART 3: phones and small tablets (real touch, STRICT) ================= */
+  await runSmall({ money, coinPlan, splitPlan, listNums, ok, worst });
+
   ok(problems.length === 0, 'zero console errors and failed requests' + (problems.length ? ': ' + problems.join(' | ') : ''));
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   ws.close();
+}
+
+
+/* ---------- part 3 ---------- */
+// in-page layout check for the phone / short layout: nothing clipped, overlapping or off screen, minimums met. Returns a list of problems.
+const SMALL_LAYOUT_JS = `
+  const out = []; const W = innerWidth, H = innerHeight;
+  const wrap = document.querySelector('.bd-wrap'); if (!wrap) return ['no .bd-wrap'];
+  const R = (e) => e.getBoundingClientRect();
+  const vis = (e) => { const r = R(e); return r.width > 0 && r.height > 0; };
+  const nm = (e) => (e.className && typeof e.className === 'string' ? e.className.split(' ').slice(0, 2).join('.') : e.tagName) + ' "' + (e.textContent || '').slice(0, 14) + '"';
+  const inView = (e) => { const r = R(e); if (!(r.left >= -1 && r.right <= W + 1 && r.top >= -1 && r.bottom <= H + 1)) out.push(nm(e) + ' off screen ' + [r.left, r.top, r.right, r.bottom].map(Math.round)); };
+  const rb = document.querySelector('.round-body');
+  if (rb.scrollHeight > rb.clientHeight + 1 || rb.scrollWidth > rb.clientWidth + 1) out.push('round-body scrolls ' + rb.scrollHeight + '/' + rb.clientHeight);
+  if (document.documentElement.scrollHeight > H + 1 || document.documentElement.scrollWidth > W + 1) out.push('page scrolls');
+  const parts = ['.bd-head', '.bd-work', '.bd-note:not([hidden])', '.bd-bottom'].map((s) => document.querySelector(s)).filter(Boolean);
+  parts.forEach((p, i) => { inView(p); for (let j = i + 1; j < parts.length; j++) { const a = R(p), b = R(parts[j]); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('overlap ' + nm(p) + ' / ' + nm(parts[j])); } });
+  const chk = document.querySelector('.bd-actions .btn:not([hidden])'); if (chk) { inView(chk); if (R(chk).height < 43.5) out.push('Check/Next under 44px tall'); }
+  const read = document.querySelector('.bd-head .read-btn'); if (read) { inView(read); const r = R(read); if (r.width < 43.5 || r.height < 43.5) out.push('Read button under 44px ' + Math.round(r.width) + 'x' + Math.round(r.height)); }
+  const within = (e, box, label) => { const r = R(e), b = R(box); if (!(r.left >= b.left - 1.5 && r.right <= b.right + 1.5 && r.top >= b.top - 1.5 && r.bottom <= b.bottom + 1.5)) out.push(label + ' sticks out of its box ' + [r.left, r.top, r.right, r.bottom].map(Math.round) + ' vs ' + [b.left, b.top, b.right, b.bottom].map(Math.round)); };
+  const items = [...wrap.querySelectorAll('.bd-item')].filter(vis);
+  items.forEach((e) => { inView(e); if (e.classList.contains('bd-pp')) return; const box = e.closest('.bd-plate-items, .bd-counter, .bd-space, .bd-tray'); if (box && !e.classList.contains('bd-pile')) within(e, box, nm(e)); });
+  const groups = new Map(); items.forEach((e) => { const k = e.parentElement; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+  groups.forEach((list) => { for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const a = R(list[i]), b = R(list[j]); if (a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2) out.push('items overlap ' + nm(list[i])); } });
+  // groups: inside the work area, never overlapping each other, content inside the group
+  const plates = [...wrap.querySelectorAll('.bd-plate')].filter(vis), work = document.querySelector('.bd-work');
+  plates.forEach((p, i) => { within(p, work, nm(p)); for (let j = i + 1; j < plates.length; j++) { const a = R(p), b = R(plates[j]); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('groups overlap ' + nm(p) + ' / ' + nm(plates[j])); }
+    const pr = R(p); if (p.scrollHeight > p.clientHeight + 2 || p.scrollWidth > p.clientWidth + 2) out.push('group content overflows ' + nm(p) + ' ' + p.scrollWidth + 'x' + p.scrollHeight + ' in ' + p.clientWidth + 'x' + p.clientHeight);
+    const nmEl = p.querySelector('.bd-plate-name'); if (nmEl && nmEl.scrollWidth > nmEl.clientWidth + 1) out.push('group name clipped ' + nm(p)); });
+  // sizes
+  [...wrap.querySelectorAll('.bd-coin')].filter(vis).forEach((e) => { const r = R(e); if (r.width < 43.5 || r.height < 43.5) out.push('coin under 44px ' + Math.round(r.width)); });
+  [...wrap.querySelectorAll('.bd-space')].filter(vis).forEach((e) => { const r = R(e); if (r.width < 47.5 || r.height < 47.5) out.push('space under 48px (a 44px piece) ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+  [...wrap.querySelectorAll('.bd-pile')].filter(vis).forEach((e) => { const r = R(e); if (r.width < 43.5 || r.height < 43.5) out.push('pile under 44px'); });
+  [...wrap.querySelectorAll('.bd-token')].filter(vis).forEach((e) => { const r = R(e); if (r.width < 27.5 || r.height < 27.5) out.push('item under 28px ' + Math.round(r.width)); const a = getComputedStyle(e, '::after'); if (parseFloat(a.width) < 43.5 || parseFloat(a.height) < 43.5) out.push('item touch area under 44px'); });
+  [...wrap.querySelectorAll('*')].filter(vis).forEach((e) => { const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()); if (own && !e.closest('[aria-hidden="true"]') && parseFloat(getComputedStyle(e).fontSize) < 15.9) out.push('text under 16px: ' + e.textContent.slice(0, 30)); });
+  [...wrap.querySelectorAll('.bd-instr, .bd-note, .bd-price')].filter(vis).forEach((e) => { if (parseFloat(getComputedStyle(e).fontSize) < 17.9) out.push(nm(e) + ' under 18px'); });
+  [...wrap.querySelectorAll('.bd-instr, .bd-note, .btn, .bd-plate-name, .bd-pile-hint, .bd-price, .bd-ghost, .bd-jobchip, .bd-frac')].filter(vis).forEach((e) => { if (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + (e.classList.contains('bd-plate-name') ? 4 : 1)) out.push('text clipped in ' + nm(e) + ' ' + e.scrollWidth + 'x' + e.scrollHeight + ' in ' + e.clientWidth + 'x' + e.clientHeight); });
+  // pay: the tray holds the six coin stacks in ONE row, the $2 smaller than the $1
+  const stacks = [...wrap.querySelectorAll('.bd-stack .bd-coin')].filter(vis);
+  if (stacks.length) { const ys = stacks.map((e) => Math.round(R(e).top)); if (Math.max(...ys) - Math.min(...ys) > 6 && innerWidth >= 340) out.push('coin stacks are not in one row ' + ys); const one = stacks.find((e) => e.dataset.cents === '100'), two = stacks.find((e) => e.dataset.cents === '200'); if (one && two && !(R(two).width < R(one).width - 3)) out.push('the $2 is not visibly smaller than the $1'); }
+  return out;`;
+
+async function runSmall({ money, coinPlan, splitPlan, listNums, ok, worst }) {
+  const PORT = process.env.NQ_BUILD_PHONE_PORT || '8348', CDP = process.env.NQ_BUILD_PHONE_CDP || '9458';
+  h2 = await startHarness({ httpPort: PORT, cdpPort: CDP, userData: '/tmp/chrome-nq-build-phone-' + CDP, shotDir: path.join(shotDir, 'phone') });
+  const { evalJs, wait, click, dragSel, drag, need, size, nav, send, BASE: B2 } = h2;
+  const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+  const count = (sel) => evalJs(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+  const text = (sel) => evalJs(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? null`);
+  const noteText = () => evalJs(`return (() => { const n = document.querySelector('.bd-note:not([hidden])'); return n ? n.textContent : '' })()`);
+  const checkDisabled = () => evalJs(`document.querySelector('[data-act="check"]').disabled`);
+  const result = async () => { await wait(`!!document.querySelector('[data-overlay="result"]')`, 'result overlay', 14000); await sleep2(1700); return evalJs(`document.querySelectorAll('.big-stars .anim-pop').length`); };
+  const start = async (isl, seed) => { await nav(B2 + `?play=build:${isl}&unlock=1&seed=${seed}`, 450); await wait(`!!document.querySelector('.bd-wrap')`, 'build round'); return evalJs(`JSON.parse(JSON.stringify(SQ.debug.round))`); };
+  const coinSel = (c) => `.bd-stack .bd-coin[data-cents="${c}"]`;
+  const KIND = ['pay', 'share', 'fraction'];
+  async function layout(label, settle = 450) {
+    await sleep2(settle);
+    const bad = await evalJs(SMALL_LAYOUT_JS);
+    ok(bad.length === 0, 'layout ' + label + (bad.length ? ' :: ' + [...new Set(bad)].slice(0, 5).join(' | ') : ''));
+  }
+  const check = () => click('[data-act="check"]', undefined, 350);
+  const next = () => click('[data-act="next"]', undefined, 400);
+  const toPlateDrag = async (g, n) => { for (let k = 0; k < n; k++) await dragSel('.bd-items-tray .bd-token', `.bd-plate[data-zone="${g}"]`); };
+  const toPlateTap = async (g, n) => { for (let k = 0; k < n; k++) { await click('.bd-items-tray .bd-token', undefined, 60); await click(`.bd-plate[data-zone="${g}"] .bd-plate-name`, undefined, 360); } };
+  const freeSpace = () => evalJs(`[...document.querySelectorAll('.bd-space')].findIndex(s=>!s.querySelector('.bd-piece'))`);
+  const fillDrag = async (n) => { for (let k = 0; k < n; k++) await dragSel('.bd-pile', `.bd-space[data-space="${await freeSpace()}"]`); };
+  const fillTap = async (n) => { for (let k = 0; k < n; k++) await click('.bd-pile', undefined, 120); };
+  const plateCount = (g) => count(`.bd-plate[data-zone="${g}"] .bd-token`);
+  const trayCount = () => count('.bd-items-tray .bd-token');
+  const noteOnScreen = () => evalJs(`return (() => { const n = document.querySelector('.bd-note:not([hidden])'), c = document.querySelector('.bd-actions .btn:not([hidden])'), w = document.querySelector('.bd-work'); if (!n) return 'no note'; const a = n.getBoundingClientRect(), b = c.getBoundingClientRect(), k = w.getBoundingClientRect(); const inV = (r) => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; if (!inV(a) || !inV(b)) return 'note or button off screen'; if (a.top < k.bottom - 1 && k.top < a.bottom - 1) return 'note covers the work area'; return 'ok' })()`);
+
+  for (const [w, hh] of [[390, 660], [360, 600], [960, 540]]) {
+    const sz = `${w}x${hh}`;
+    await size(w, hh);
+    ok(await (async () => { await nav(B2 + '?unlock=1', 200); return evalJs(`SQ.ui.sizeClass() === ${JSON.stringify(w > hh ? 'short' : 'phone')}`); })(), `${sz}: size class is ${w > hh ? 'short' : 'phone'} and strict touch mode is on (${h2.cur.strict})`);
+    for (let isl = 0; isl < 3; isl++) {
+      const tag = `${sz} island ${isl}`;
+      /* ---- perfect run, real touch drags ---- */
+      let round = await start(isl, 7);
+      const [pay, share, fr] = round.jobs, plan = coinPlan(pay.price, pay.coins);
+      await layout(`${tag} pay fresh`);
+      // a drag probe: the coin follows the finger and nothing scrolls
+      {
+        const a = await need(coinSel(plan[0])), b = await need('.bd-counter'), mid = { x: a.x + (b.x - a.x) * 0.7, y: a.y + (b.y - a.y) * 0.7 };
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] });
+        for (let s = 1; s <= 9; s++) { await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: a.x + (mid.x - a.x) * s / 9, y: a.y + (mid.y - a.y) * s / 9 }] }); await sleep2(16); }
+        const probe = await evalJs(`return (() => { const c = document.querySelector('.bd-coin.is-dragging'); if (!c) return null; const r = c.getBoundingClientRect(); const rb = document.querySelector('.round-body'); return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, over: !!document.querySelector('.bd-counter.is-over'), scroll: window.scrollY + document.scrollingElement.scrollTop + rb.scrollTop + (document.querySelector('.screen')?.scrollTop || 0) } })()`);
+        ok(probe && Math.abs(probe.cx - mid.x) < 8 && Math.abs(probe.cy - mid.y) < 8, `${tag}: the dragged coin follows the finger (${probe ? Math.round(probe.cx - mid.x) + ',' + Math.round(probe.cy - mid.y) : 'no drag'})`);
+        ok(probe && probe.over && probe.scroll === 0, `${tag}: the counter lights up under the finger and nothing scrolled during the drag`);
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep2(400);
+        ok((await count('.bd-counter .bd-coin')) === 1, `${tag}: the coin drops where the finger is released`);
+        await dragSel('.bd-counter .bd-coin', '.bd-coins'); await sleep2(100);   // take it off again
+        ok((await count('.bd-counter .bd-coin')) === 0, `${tag}: dragging the coin back to the tray takes it off`);
+      }
+      for (const c of plan) await dragSel(coinSel(c), '.bd-counter');
+      await layout(`${tag} pay built`);
+      await check();
+      ok((await text('.bd-note.is-win')) === plan.map(money).join(' + ') + ' = ' + money(pay.price), `${tag}: pay success line`);
+      ok((await noteOnScreen()) === 'ok', `${tag}: the success line is on screen, off the work area, with Check/Next visible`);
+      await layout(`${tag} pay solved`, 1200);
+      await next();
+      ok((await trayCount()) === share.total, `${tag}: all ${share.total} items start in the tray, all visible`);
+      await layout(`${tag} share fresh`);
+      for (let g = 0; g < share.groups; g++) await toPlateDrag(g, share.perGroup);
+      ok((await trayCount()) === share.spare, `${tag}: ${share.spare} left in the tray`);
+      await layout(`${tag} share built`);
+      await check();
+      const expectShare = share.total + ' ÷ ' + share.groups + ' = ' + share.perGroup + (share.spare ? ' and ' + share.spare + ' left over' : '');
+      ok((await text('.bd-note.is-win')) === expectShare, `${tag}: share success line "${expectShare}"`);
+      await layout(`${tag} share solved`, 1200);
+      await next();
+      await layout(`${tag} fraction fresh`);
+      await fillDrag(fr.need);
+      await layout(`${tag} fraction built`);
+      await check();
+      ok((await text('.bd-note.is-win')) === `${fr.num}/${fr.den} of ${fr.spaces} is ${fr.need}`, `${tag}: fraction success line`);
+      await layout(`${tag} fraction solved`, 1200);
+      await next();
+      ok((await result()) === 3, `${tag}: a perfect run by real touch drags earns 3 stars`);
+
+      /* ---- run with a wrong Check first on every job ---- */
+      round = await start(isl, 7);
+      const wrongPlan = plan.length > 1 ? plan.slice(0, -1) : plan.concat([5]), wrongTotal = wrongPlan.reduce((a, b) => a + b, 0);
+      for (const c of wrongPlan) await dragSel(coinSel(c), '.bd-counter');
+      await check();
+      let n1 = await noteText();
+      ok(n1.includes('That makes ' + money(wrongTotal)) && (wrongTotal < pay.price ? n1.includes('You need ' + money(pay.price)) : n1.includes('too much')), `${tag}: the pay note states the real total (${money(wrongTotal)}): "${n1}"`);
+      ok((await noteOnScreen()) === 'ok' && (await checkDisabled()), `${tag}: the pay note is on screen without covering the work area; Check waits for a change`);
+      await layout(`${tag} pay wrong`, 300);
+      if (isl === 2) {
+        while ((await count('.bd-counter .bd-coin')) > 0) await click('.bd-counter .bd-coin', undefined, 120);
+        const sp = splitPlan(plan); for (const c of sp) await dragSel(coinSel(c), '.bd-counter');
+        await check(); n1 = await noteText();
+        ok(n1.includes(`That is ${money(pay.price)}, but you used ${sp.length} coins`) && n1.includes('Try bigger coins'), `${tag}: right total but too many coins: "${n1}"`);
+        await layout(`${tag} pay too many`, 300);
+        while ((await count('.bd-counter .bd-coin')) > 0) await click('.bd-counter .bd-coin', undefined, 120);
+        for (const c of plan) await dragSel(coinSel(c), '.bd-counter');
+      } else if (plan.length > 1) await dragSel(coinSel(plan[plan.length - 1]), '.bd-counter');
+      else await click('.bd-counter .bd-c5', undefined, 150);
+      await check();
+      ok(await evalJs(`!!document.querySelector('.bd-note.is-win')`), `${tag}: pay is right after fixing it`);
+      await next();
+      // share: items back and forth, then a wrong check that names what is there now
+      await toPlateDrag(0, 1);
+      await dragSel('.bd-plate[data-zone="0"] .bd-token', '.bd-items-tray');
+      ok((await plateCount(0)) === 0 && (await trayCount()) === share.total, `${tag}: an item dragged from a group back to the tray returns`);
+      if (isl === 0) {
+        for (let g = 0; g < share.groups; g++) await toPlateDrag(g, share.perGroup - 1);
+        await check(); const n3 = await noteText();
+        ok(n3.includes(`There are still ${share.groups} ${share.itemNamePlural} in the tray`), `${tag}: leftovers note: "${n3}"`);
+        await layout(`${tag} share wrong`, 300);
+        for (let g = 0; g < share.groups; g++) await toPlateDrag(g, 1);
+      } else {
+        await toPlateDrag(0, 1 + share.perGroup);   // one extra in the first group, one short in the last
+        for (let g = 1; g < share.groups - 1; g++) await toPlateDrag(g, share.perGroup);
+        await toPlateDrag(share.groups - 1, share.perGroup - 1);
+        const counts = []; for (let g = 0; g < share.groups; g++) counts.push(await plateCount(g));
+        await check(); const n3 = await noteText();
+        ok(n3 === `The ${share.groupNamePlural} have ${listNums(counts)}. Fair means the same on every ${share.groupName}.`, `${tag}: unfair note lists the real counts (${counts}): "${n3}"`);
+        ok((await noteOnScreen()) === 'ok', `${tag}: the share note is on screen without covering the work area`);
+        await layout(`${tag} share wrong`, 300);
+        await dragSel('.bd-plate[data-zone="0"] .bd-token', `.bd-plate[data-zone="${share.groups - 1}"]`);
+        ok((await plateCount(0)) === share.perGroup && (await plateCount(share.groups - 1)) === share.perGroup, `${tag}: an item moves from one group to another`);
+      }
+      await check();
+      ok(await evalJs(`!!document.querySelector('.bd-note.is-win')`), `${tag}: share is right after fixing it`);
+      await next();
+      // fraction
+      const wrongN = fr.need > 1 ? fr.need - 1 : fr.need + 1;
+      await fillDrag(wrongN);
+      await check(); const n4 = await noteText();
+      ok(n4.includes(`You filled ${wrongN} of ${fr.spaces} spaces.`), `${tag}: fraction note states what is filled: "${n4}"`);
+      ok((await noteOnScreen()) === 'ok', `${tag}: the fraction note is on screen without covering the work area`);
+      await layout(`${tag} fraction wrong`, 300);
+      if (wrongN > fr.need) { await dragSel('.bd-space .bd-piece', '.bd-pilezone'); } else await fillDrag(1);
+      await check();
+      ok(await evalJs(`!!document.querySelector('.bd-note.is-win')`), `${tag}: fraction is right after fixing it`);
+      await next();
+      ok((await result()) === 1, `${tag}: a run with a wrong Check on every job earns 1 star`);
+    }
+
+    /* ---- one whole round by taps only ---- */
+    {
+      const tag = `${sz} taps only`;
+      const round = await start(1, 9);
+      for (const job of round.jobs) {
+        if (job.kind === 'pay') for (const c of coinPlan(job.price, job.coins)) await click(coinSel(c), undefined, 120);
+        else if (job.kind === 'share') { for (let g = 0; g < job.groups; g++) await toPlateTap(g, job.perGroup); }
+        else await fillTap(job.need);
+        await check();
+        ok(await evalJs(`!!document.querySelector('.bd-note.is-win')`), `${tag}: ${job.kind} solved by taps alone`);
+        await next();
+      }
+      ok((await result()) === 3, `${tag}: a whole round by taps alone earns 3 stars`);
+    }
+    // the crowded worst cases, by taps (12 coins, all 24 items in one group, every space)
+    {
+      const r = await start(2, worst.share24in5);
+      for (const c of coinPlan(r.jobs[0].price, r.jobs[0].coins)) await click(coinSel(c), undefined, 100);
+      await check(); await next();
+      await toPlateTap(0, r.jobs[1].total);
+      ok((await plateCount(0)) === r.jobs[1].total, `${sz}: all ${r.jobs[1].total} items can be piled into one group`);
+      await layout(`${sz} island 2 share 24 into 5, all in one group`);
+      const r2 = await start(1, 4);
+      for (let k = 0; k < 12; k++) await click(coinSel(50), undefined, 80);
+      ok((await count('.bd-counter .bd-coin')) === 12, `${sz}: twelve coins sit on the counter`);
+      await layout(`${sz} pay 12 coins on the counter`);
+      await click(coinSel(20), undefined, 120);
+      ok((await count('.bd-counter .bd-coin')) === 12, `${sz}: a 13th coin is refused`);
+      const r3 = await start(2, worst.frac12);
+      for (const j of [0, 1]) { const job = r3.jobs[j]; if (job.kind === 'pay') for (const c of coinPlan(job.price, job.coins)) await click(coinSel(c), undefined, 100); else for (let g = 0; g < job.groups; g++) await toPlateTap(g, job.perGroup); await check(); await next(); }
+      await fillTap(r3.jobs[2].spaces);
+      await layout(`${sz} fraction with all ${r3.jobs[2].spaces} spaces filled`);
+      ok(await evalJs(`return [...document.querySelectorAll('.bd-space')].every((s) => { const r = s.getBoundingClientRect(); return r.width >= 47.5 && r.height >= 47.5; })`), `${sz}: every one of the ${r3.jobs[2].spaces} spaces is at least 48px`);
+    }
+  }
+
+  // emergency size: scrolling allowed, but every job can be completed by taps alone
+  await size(320, 500, { strict: false });
+  {
+    const round = await start(2, worst.share24in5);
+    for (const job of round.jobs) {
+      if (job.kind === 'pay') for (const c of coinPlan(job.price, job.coins)) await click(coinSel(c), undefined, 120);
+      else if (job.kind === 'share') for (let g = 0; g < job.groups; g++) await toPlateTap(g, job.perGroup);
+      else await fillTap(job.need);
+      await check();
+      ok(await evalJs(`!!document.querySelector('.bd-note.is-win')`), `320x500: ${job.kind} can be completed by taps alone`);
+      await next();
+    }
+    ok((await result()) === 3, '320x500: a whole round by taps alone earns 3 stars');
+  }
+  ok(h2.problems.length === 0, 'phone runs: zero console errors and failed requests' + (h2.problems.length ? ': ' + [...new Set(h2.problems)].slice(0, 3).join(' | ') : ''));
 }
 
 main().catch((e) => { console.log('ERROR ' + e.message); failures++; }).finally(() => { cleanup(); process.exit(failures ? 1 : 0); });

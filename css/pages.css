@@ -138,3 +138,105 @@
   .pg-qrow .read-btn { margin-left: auto; }
 }
 @media (max-height: 560px) { .pg { min-height: 560px; } }
+
+/* ===================================================================================================================
+   Phones (html.is-phone) and short landscape screens (html.is-short). The regular layout above is untouched.
+   The card, the question row and the foot are dissolved into the .pg-main grid so each piece can sit where it is needed.
+   After a right answer (.pg.is-answered) the explanation takes the story's place, so the answers never leave the screen.
+   =================================================================================================================== */
+html.is-phone .pg, html.is-short .pg { min-height: 0; }
+html.is-phone .pg-card, html.is-phone .pg-qrow, html.is-phone .pg-foot,
+html.is-short .pg-card, html.is-short .pg-qrow, html.is-short .pg-foot { display: contents; }
+html.is-phone .pg-main, html.is-short .pg-main { display: grid; min-height: 0; }
+html.is-phone .pg-badge, html.is-short .pg-badge { justify-self: start; margin: 0; font-size: 16px; line-height: 20px; padding: 3px 10px; border-radius: 9px; }
+/* the story is never squeezed into a scroller: it takes the lines it needs (the game area scrolls instead on a tiny 320x500 screen) */
+html.is-phone .pg-textbox, html.is-short .pg-textbox { max-height: none; min-height: auto; overflow: visible; padding: 0 2px; align-self: start; }
+html.is-phone .pg-text, html.is-short .pg-text { line-height: 1.3; }
+html.is-phone .pg.is-answered .pg-textbox, html.is-short .pg.is-answered .pg-textbox { display: none; }
+html.is-phone .pg-explain, html.is-short .pg-explain { margin: 0; align-self: start; line-height: 1.22; border-width: 2px; border-radius: 14px; }
+html.is-phone .pg-model, html.is-short .pg-model { min-height: 0; max-height: none; }
+html.is-phone .pg-model-in, html.is-short .pg-model-in { padding: 4px 6px; }
+html.is-phone .pg-q, html.is-short .pg-q { align-self: center; }
+html.is-phone .pg-qrow .read-btn, html.is-short .pg-qrow .read-btn { min-height: 46px; margin: 0; padding: 0 14px; font-size: 17px; justify-self: start; gap: 8px; }
+html.is-phone .pg-opt, html.is-short .pg-opt { min-height: 50px; padding: 4px 8px; line-height: 1.15; }
+html.is-phone .pg-next, html.is-short .pg-next { margin: 0; min-height: 48px; font-size: 20px; line-height: 1.1; padding: 0 14px; }
+html.is-phone .pg-opts[data-fit="wrap"], html.is-short .pg-opts[data-fit="wrap"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.is-phone .pg-opts[data-fit="wrap"] .pg-opt, html.is-short .pg-opts[data-fit="wrap"] .pg-opt { font-size: 18px; padding: 4px 4px; }
+html.is-phone .pg-opts[data-fit="wrap"] .pg-opt:nth-child(3), html.is-short .pg-opts[data-fit="wrap"] .pg-opt:nth-child(3) { grid-column: 1 / -1; }
+html.is-phone .pg-svg.pg-clock, html.is-short .pg-svg.pg-clock { max-width: 380px; }
+html.is-phone .pg-clock.is-compact .pg-clock-num, html.is-short .pg-clock.is-compact .pg-clock-num { font-size: 31px; }
+/* the number line is drawn 1:1 in screen px, so these sizes are what the child sees */
+html.is-phone .pg-nl-line, html.is-short .pg-nl-line { stroke-width: 4; }
+html.is-phone .pg-nl-tick, html.is-short .pg-nl-tick { stroke-width: 3.5; }
+html.is-phone .pg-nl-minor, html.is-short .pg-nl-minor { stroke-width: 3; }
+html.is-phone .pg-nl-dot, html.is-short .pg-nl-dot { stroke-width: 3; }
+html.is-phone .pg-nl-hop, html.is-short .pg-nl-hop { stroke-width: 3.5; }
+html.is-phone .pg-nl-label, html.is-short .pg-nl-label { font-size: 18px; }
+html.is-phone .pg-nl-hoplabel, html.is-short .pg-nl-hoplabel { font-size: 17px; }
+html.is-phone .pg-coins.is-rows, html.is-short .pg-coins.is-rows { flex-direction: column; flex-wrap: nowrap; gap: 10px; }
+html.is-phone .pg-coins-row, html.is-short .pg-coins-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
+html.is-phone .pg-coin, html.is-short .pg-coin { border-width: 3px; box-shadow: 0 4px 0 rgba(31, 42, 68, .35), inset 0 0 0 3px rgba(255, 255, 255, .35); }
+html.is-phone .pg-coin-50, html.is-short .pg-coin-50 { border: 0; box-shadow: none; }
+html.is-phone .pg-coin-50::before, html.is-short .pg-coin-50::before { inset: 3px; }
+html.is-phone .pg-coin-val, html.is-short .pg-coin-val { font-size: 18px; }
+html.is-phone .pg-coin-100 .pg-coin-val, html.is-phone .pg-coin-200 .pg-coin-val, html.is-short .pg-coin-100 .pg-coin-val, html.is-short .pg-coin-200 .pg-coin-val { font-size: 20px; }
+html.is-phone .pg-tiles.is-compact, html.is-short .pg-tiles.is-compact { flex-wrap: nowrap; gap: 6px; }
+html.is-phone .pg-tile.is-blank, html.is-short .pg-tile.is-blank { border-width: 3px; }
+html.is-phone .pg-tiles.is-compact .pg-tile, html.is-short .pg-tiles.is-compact .pg-tile { flex: none; width: var(--tw, 48px); min-width: 0; height: var(--th, 56px); padding: 0; font-size: var(--tf, 22px); border-width: 3px; border-radius: 12px; box-shadow: 0 4px 0 rgba(31, 42, 68, .3); }
+
+/* ---- phone: slim trail strip on top, then one column ---- */
+html.is-phone .pg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; --node: 26px; }
+html.is-phone .pg-trail { padding: 0 16px; height: 50px; display: flex; align-items: flex-end; }
+html.is-phone .pg-path { height: 26px; width: 100%; margin-bottom: 6px; flex-direction: row; align-items: center; }
+html.is-phone .pg-path::before { top: 50%; bottom: auto; left: 6px; right: 6px; width: auto; border-left: 0; border-top: 5px dotted rgba(31, 42, 68, .35); transform: translateY(-50%); }
+html.is-phone .pg-node { border-width: 3px; box-shadow: 0 3px 0 rgba(31, 42, 68, .35); font-size: 16px; }
+html.is-phone .pg-node:nth-child(odd), html.is-phone .pg-node:nth-child(even) { transform: none; }
+html.is-phone .pg-node.pg-chest { width: 38px; height: 30px; border-radius: 11px; transform: none; }
+html.is-phone .pg-gem { font-size: 18px; }
+html.is-phone .pg-pip { font-size: 22px; top: -23px; }
+html.is-phone .pg-main { grid-template-columns: minmax(0, 1fr) 44px; grid-template-rows: auto auto minmax(var(--mm, 130px), 1fr) auto auto; gap: 5px 8px; }
+html.is-phone .pg.is-answered .pg-main { grid-template-rows: auto auto minmax(var(--mm, 130px), 1fr) auto auto auto; }
+html.is-phone .pg[data-model="clock"] .pg-main { --mm: 148px; }
+html.is-phone .pg-badge { grid-column: 1; grid-row: 1; align-self: center; }
+html.is-phone .pg.is-answered .pg-badge { display: none; }   /* the explanation says it all; the room goes to the picture */
+html.is-phone .pg-textbox, html.is-phone .pg-explain { grid-column: 1 / -1; grid-row: 2; }
+html.is-phone .pg-text { font-size: 18px; }
+html.is-phone .pg-explain { font-size: 16px; font-weight: 800; padding: 4px 8px; text-align: center; }   /* the other games' success line look (centred, leaf border); 16px (the text minimum) so the clock keeps 150px beside the Read button, also with wide fonts */
+html.is-phone .pg-model { grid-column: 1 / -1; grid-row: 3; }
+html.is-phone .pg-q { grid-column: 1 / -1; grid-row: 4; font-size: 22px; line-height: 1.15; }
+html.is-phone .pg-opts { grid-column: 1 / -1; grid-row: 5; gap: 6px; }
+html.is-phone .pg-opt { font-size: clamp(19px, 6vw, 22px); }
+/* Read it to me: the round icon button in the top right corner, like every other game; the explanation (when answered) sits beside it */
+html.is-phone .pg-qrow .read-btn { grid-column: 2; grid-row: 1; justify-self: end; align-self: start; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; font-size: 22px; justify-content: center; gap: 0; }
+html.is-phone .pg-qrow .read-btn span + span { display: none; }
+html.is-phone .pg.is-answered .pg-qrow .read-btn { grid-row: 1 / 3; }
+html.is-phone .pg.is-answered .pg-explain { grid-column: 1; grid-row: 1 / 3; }
+html.is-phone .pg-next { grid-column: 1 / -1; grid-row: 6; }   /* Next: full width at the bottom, like Detective and Build It! */
+
+/* ---- short landscape: the trail stays a slim column, the page is two columns (words and answers | picture) ---- */
+html.is-short .pg { grid-template-columns: 92px minmax(0, 1fr); gap: 10px; --node: clamp(36px, calc(var(--uh) * 7), 46px); }
+html.is-short .pg-trail { padding: calc(var(--node) * .75) 4px 30px; }
+html.is-short .pg-chest-label { font-size: 16px; line-height: 20px; bottom: -25px; padding: 0 3px; }
+html.is-short .pg-main { grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr); grid-template-rows: minmax(0, 1fr) auto auto auto auto auto minmax(0, 1fr); gap: 8px 14px; }
+html.is-short .pg-badge { grid-column: 1 / 3; grid-row: 2; }
+html.is-short .pg-textbox, html.is-short .pg-explain { grid-column: 1 / 3; grid-row: 3; }
+html.is-short .pg-text { font-size: clamp(20px, calc(var(--uh) * 4.4), 24px); }
+html.is-short .pg-explain { font-size: 19px; padding: 6px 12px; }
+html.is-short .pg-model { grid-column: 3; grid-row: 1 / -1; }
+html.is-short .pg-q { grid-column: 1 / 3; grid-row: 4; font-size: clamp(22px, calc(var(--uh) * 4.8), 26px); line-height: 1.15; }
+html.is-short .pg-opts { grid-column: 1 / 3; grid-row: 5; gap: 8px; }
+html.is-short .pg-opt { font-size: 22px; min-height: 52px; }
+html.is-short .pg-qrow .read-btn { grid-column: 1; grid-row: 6; }
+html.is-short .pg-next { grid-column: 2; grid-row: 6; }
+html.is-short .pg-foot { padding: 0; }
+
+/* a short phone (375x550 and smaller): a little tighter so the clock still has room next to the explanation */
+@media (max-height: 575px) {
+  html.is-phone .pg { gap: 4px; }
+  html.is-phone .pg-trail { height: 46px; }
+  html.is-phone .pg-path { margin-bottom: 4px; }
+  html.is-phone .pg-main { gap: 3px 8px; }
+  html.is-phone .pg-opt { min-height: 46px; }
+  html.is-phone .pg-next { min-height: 46px; }
+  html.is-phone .pg[data-model="clock"] .pg-main { --mm: 132px; }
+}

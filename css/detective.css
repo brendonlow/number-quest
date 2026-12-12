@@ -87,3 +87,73 @@
 }
 /* tiny windows: the game area scrolls instead of squashing */
 @media (max-height: 560px) { .dt { min-height: 520px; } }
+
+/* ---------- phones (portrait, under 600 wide): the question and a round Read button on top, the story as compact rows in a panel that scrolls
+   inside itself, then the step area. .dt-side, .dt-pipwrap and .dt-actions dissolve (display: contents) so every piece is a grid item of .dt. ---------- */
+html.is-phone .dt { min-height: 0; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; gap: 0; align-content: stretch; }
+html.is-phone .dt-side, html.is-phone .dt-pipwrap, html.is-phone .dt-actions { display: contents; }
+html.is-phone .dt-fox { display: none; }
+html.is-phone .dt-bubble { grid-column: 1; grid-row: 1; width: auto; padding: 6px 10px; border-width: 2px; border-radius: 16px; text-align: left; display: flex; align-items: center; }
+html.is-phone .dt-bubble::before { display: none; }
+html.is-phone .dt-q { font-size: 18px; line-height: 1.2; }
+html.is-phone .dt .read-btn { grid-column: 2; grid-row: 1; align-self: start; margin-left: 8px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; font-size: 22px; justify-content: center; gap: 0; flex: none; }
+html.is-phone .dt .read-btn span + span { display: none; }
+html.is-phone .dt-story { grid-column: 1 / -1; grid-row: 2; margin-top: 8px; padding: 6px 4px 6px 6px; min-height: 56px; border-width: 2px; border-radius: 16px; }
+html.is-phone .dt-list { gap: 5px; padding: 1px 4px 1px 1px; }
+html.is-phone .dt-story.is-dense .dt-list { gap: 5px; }
+html.is-phone .dt-row { flex: 1 0 auto; min-height: 44px; max-height: 84px; padding: 4px 10px; gap: 8px; border-width: 2px; border-radius: 12px; box-shadow: 0 3px 0 rgba(31, 42, 68, .15); }
+html.is-phone .dt-row.story-text, html.is-phone .dt-story.is-dense .dt-row.story-text { font-size: 18px; line-height: 1.18; font-weight: 600; }
+html.is-phone .dt-row.is-found { font-weight: 800; }
+html.is-phone .dt-row.is-tried { box-shadow: none; }
+html.is-phone .dt-mark { font-size: 22px; }
+html.is-phone .dt-stephead { grid-column: 1 / -1; grid-row: 3; margin-top: 8px; gap: 6px 8px; flex-wrap: nowrap; }
+html.is-phone .dt-step { font-size: 16px; line-height: 1.2; }
+html.is-phone .dt-clues { min-height: 30px; padding: 1px 10px; font-size: 16px; white-space: nowrap; flex: none; }
+html.is-phone .dt-instr { grid-column: 1 / -1; grid-row: 4; margin-top: 4px; font-size: 16px; line-height: 1.2; }
+html.is-phone .dt-opts { grid-column: 1 / -1; grid-row: 5; margin-top: 8px; gap: 7px; }
+html.is-phone .dt-opt { min-height: 48px; padding: 5px 32px; font-size: 18px; line-height: 1.15; border-width: 2px; border-radius: 14px; box-shadow: 0 4px 0 var(--ink); }
+html.is-phone .dt-opt.is-two { font-size: 18px; line-height: 1.15; padding: 5px 32px; }
+html.is-phone .dt-opt.is-right { box-shadow: 0 4px 0 var(--leaf); }
+html.is-phone .dt-opt:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+html.is-phone .dt-opt.is-tried, html.is-phone .dt-opt.is-dim { transform: translateY(3px); }
+html.is-phone .dt-tick { right: 10px; font-size: 22px; }
+html.is-phone .dt-hint { grid-column: 1 / -1; grid-row: 6; margin-top: 8px; padding: 6px 10px; border-width: 2px; font-size: 18px; line-height: 1.25; }
+html.is-phone .dt-explain { grid-column: 1 / -1; grid-row: 7; margin-top: 8px; padding: 6px 10px; border-width: 2px; font-size: 18px; line-height: 1.25; }
+html.is-phone .dt-solved { grid-column: 1 / -1; grid-row: 8; margin-top: 8px; padding: 6px 10px; border-width: 2px; }
+html.is-phone .dt-case { font-size: 24px; margin-bottom: 2px; }
+html.is-phone .dt-solved-line { font-size: 16px; line-height: 1.25; }
+html.is-phone .dt.is-right .dt-stephead { display: none; }
+html.is-phone .dt .dt-next { grid-column: 1 / -1; grid-row: 9; margin-top: 8px; min-height: 46px; height: 46px; padding: 0 12px; font-size: 19px; }
+
+/* the 320x500 emergency size may scroll as a whole, so the story panel keeps room for its tallest row (a panel shorter than a row could never show it whole) */
+@media (max-height: 520px) { html.is-phone .dt-story { min-height: 108px; } }
+/* once the right sum is picked the two dimmed ones are not needed: the room goes to the story panel, so a story row can still be shown whole at 375x550 */
+html.is-phone .dt.is-right .dt-opt.is-dim { display: none; }
+
+/* ---------- short landscape (960x540, 1024x600, 900x500): story on the left, question and answers on the right, tightened to fit ---------- */
+html.is-short .dt { min-height: 0; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 10px; }
+html.is-short .dt-story { padding: 6px 4px 6px 8px; min-height: 0; border-width: 2px; border-radius: 16px; }
+html.is-short .dt-list { gap: 5px; padding: 1px 4px 1px 1px; }
+html.is-short .dt-story.is-dense .dt-list { gap: 5px; }
+html.is-short .dt-row { flex: 1 0 auto; min-height: 44px; max-height: 80px; padding: 3px 12px; border-width: 2px; border-radius: 12px; box-shadow: 0 3px 0 rgba(31, 42, 68, .15); }
+html.is-short .dt-row.story-text, html.is-short .dt-story.is-dense .dt-row.story-text { font-size: 18px; line-height: 1.2; }
+html.is-short .dt-mark { font-size: 22px; }
+html.is-short .dt-side { gap: 6px; }
+html.is-short .dt-bubble { padding: 6px 12px; border-width: 2px; border-radius: 16px; }
+html.is-short .dt-q { font-size: 20px; line-height: 1.2; }
+html.is-short .dt-step { font-size: 17px; }
+html.is-short .dt-clues { min-height: 32px; padding: 1px 12px; font-size: 16px; }
+html.is-short .dt-instr { font-size: 17px; }
+html.is-short .dt-opts { gap: 6px; }
+html.is-short .dt-opt { min-height: 46px; padding: 4px 40px; font-size: 20px; line-height: 1.12; border-width: 2px; border-radius: 14px; box-shadow: 0 4px 0 var(--ink); }
+html.is-short .dt-opt.is-two { font-size: 19px; padding: 4px 40px; }
+html.is-short .dt-opt.is-right { box-shadow: 0 4px 0 var(--leaf); }
+html.is-short .dt-opt.is-tried, html.is-short .dt-opt.is-dim { transform: translateY(3px); }
+html.is-short .dt-tick { right: 12px; font-size: 22px; }
+html.is-short .dt-hint { padding: 5px 10px; border-width: 2px; font-size: 16px; line-height: 1.2; }
+html.is-short .dt-explain { padding: 5px 10px; border-width: 2px; font-size: 17px; line-height: 1.2; }
+html.is-short .dt-solved { padding: 6px 10px; border-width: 2px; }
+html.is-short .dt-case { font-size: 26px; margin-bottom: 2px; }
+html.is-short .dt-solved-line { font-size: 18px; line-height: 1.2; }
+html.is-short .dt-actions { gap: 8px; padding-bottom: 2px; }
+html.is-short .dt-actions .btn { min-height: 46px; height: 46px; padding: 0 10px; font-size: 18px; }

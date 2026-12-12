@@ -16,12 +16,36 @@
   // iPad Safari's tab/address bars make the visible area shorter than 100vh, so the app height comes from
   // visualViewport (innerHeight as fallback) and lands in --app-h. --uh is "1% of the visible height" for clamp().
   var docEl = document.documentElement;
+  // Size classes: exactly one of is-phone / is-short / is-rotate on <html> (none = "regular"), from the visible size.
+  //   portrait (not wider than tall), width under 600  -> phone      landscape, height under 480  -> rotate
+  //   landscape, height 480 to under 640               -> short      everything else             -> regular
+  function classify(w, h) {
+    if (w > h) return h < 480 ? 'rotate' : (h < 640 ? 'short' : 'regular');
+    return w < 600 ? 'phone' : 'regular';
+  }
+  var sizeClass = 'regular', sizeKnown = false;
   function sizeApp() {
     var vv = window.visualViewport;
     var h = Math.round((vv && vv.height) || window.innerHeight || 0);
+    var w = Math.round(window.innerWidth || (vv && vv.width) || 0);
     if (!h) return;
     docEl.style.setProperty('--app-h', h + 'px');
     docEl.style.setProperty('--uh', (h / 100) + 'px');
+    var next = classify(w, h);
+    if (next === sizeClass && sizeKnown) return;
+    var prev = sizeClass;
+    sizeClass = next;
+    ['phone', 'short', 'rotate'].forEach(function (c) { docEl.classList.toggle('is-' + c, c === next); });
+    if (sizeKnown) {
+      if (next === 'rotate') { // the rotate card covers everything: stop any reading aloud and let go of any drag in progress
+        try { if (SQ.speech) SQ.speech.stop(); } catch (e) { /* ignore */ }
+        try { if (SQ.drag && SQ.drag.cancelAll) SQ.drag.cancelAll(); } catch (e) { /* ignore */ }
+      }
+      var ev;
+      try { ev = new CustomEvent('sq:sizeclass', { detail: { from: prev, to: next } }); } catch (e) { ev = document.createEvent('CustomEvent'); ev.initCustomEvent('sq:sizeclass', false, false, { from: prev, to: next }); }
+      window.dispatchEvent(ev);
+    }
+    sizeKnown = true;
   }
   sizeApp();
   window.addEventListener('resize', sizeApp);
@@ -266,21 +290,28 @@
   }
   ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown'].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true, capture: true }); });
 
-  /* ---------- touch hygiene (iPad Safari) ---------- */
-  // Nothing scrolls except the inner text panels (.sq-scroll). Everything else is blocked so the page never
-  // rubber-bands, a dragged card or sticker never scrolls anything, and a text panel that has reached its end
-  // does not hand the swipe on to the page.
+  /* ---------- touch hygiene (iPad and phone Safari) ---------- */
+  // The page itself never scrolls or rubber-bands, and a dragged card or coin never scrolls anything. A touch moves a container only
+  // if that container (the nearest ancestor that scrolls: a .sq-scroll panel, the home screen, the map, settings, the round body, the
+  // result overlay) is genuinely taller than its box and has room to move in the swipe's direction. Otherwise the swipe is cancelled,
+  // so a panel that has reached its end does not hand the swipe on to the page.
   var lastY = 0;
+  function scrollableFor(t, dy) {
+    for (var n = t; n && n.nodeType === 1 && n !== docEl && n !== document.body; n = n.parentElement) {
+      var oy = getComputedStyle(n).overflowY;
+      if (oy !== 'auto' && oy !== 'scroll') continue;
+      var max = n.scrollHeight - n.clientHeight;
+      if (max > 1 && ((dy < 0 && n.scrollTop < max - 1) || (dy > 0 && n.scrollTop > 0) || dy === 0)) return n;
+    }
+    return null;
+  }
   document.addEventListener('touchstart', function (e) { if (e.touches[0]) lastY = e.touches[0].clientY; }, { passive: true });
   document.addEventListener('touchmove', function (e) {
     if (!e.cancelable) return;
     var t = e.target, y = e.touches[0] ? e.touches[0].clientY : lastY, dy = y - lastY;
     lastY = y;
-    if (e.touches.length > 1 || !t || !t.closest || t.closest('.tr-card, .bd-item, .is-dragging')) { e.preventDefault(); return; }
-    for (var n = t.closest('.sq-scroll'); n; n = n.parentElement && n.parentElement.closest('.sq-scroll')) {
-      var max = n.scrollHeight - n.clientHeight;
-      if (max > 1 && ((dy < 0 && n.scrollTop < max - 1) || (dy > 0 && n.scrollTop > 0) || dy === 0)) return; // this panel can take it
-    }
+    if (e.touches.length > 1 || !t || !t.closest || t.closest('.tr-card, .bd-item, .is-dragging, [data-draggable]')) { e.preventDefault(); return; }
+    if (scrollableFor(t, dy)) return; // something under the finger can take this swipe
     e.preventDefault();
   }, { passive: false });
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) { document.addEventListener(ev, function (e) { e.preventDefault(); }); });
@@ -350,6 +381,8 @@
 
   SQ.ui = {
     el: el,
+    // 'regular' | 'phone' | 'short' | 'rotate' (the is-* class on <html>); window fires 'sq:sizeclass' (detail { from, to }) when it changes
+    sizeClass: function () { return sizeClass; },
     shuffle: shuffle,
     scroller: scroller,
     // "📖 Story" style toggle for the round top bar. open() / close() / isOpen() keep it in step with the game's panel.

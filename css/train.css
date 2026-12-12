@@ -19,7 +19,7 @@
 /* train: engine at the front (left), carriages follow */
 .nt-train { flex: none; display: flex; flex-direction: column; gap: calc(var(--tgap) + 4px); position: relative; }
 .nt-row {
-  display: flex; align-items: flex-end; gap: 10px; padding: calc(var(--tpad) + 16px) 0 calc(var(--tpad) - 4px) 0; position: relative;
+  display: flex; align-items: flex-end; gap: var(--cg, 10px); padding: calc(var(--tpad) + 16px) 0 calc(var(--tpad) - 4px) 0; position: relative;
   background:
     linear-gradient(var(--ink), var(--ink)) left bottom / 100% 5px no-repeat,
     repeating-linear-gradient(90deg, #A9805B 0 9px, transparent 9px 24px) left bottom / 100% 10px no-repeat;
@@ -57,6 +57,9 @@
 .nt-eng-stack::before { content: ""; position: absolute; left: -5px; top: -7px; width: 34px; height: 9px; border-radius: 5px; background: var(--ink); }
 .nt-puff { position: absolute; left: 6px; top: -6px; font-size: 34px; line-height: 1; pointer-events: none; animation: nt-puff 1.1s ease-out both; z-index: 3; }
 @keyframes nt-puff { 0% { transform: translate(0, 0) scale(.5); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(20px, -64px) scale(1.7); opacity: 0; } }
+
+/* phone-only pieces: carriage numbers and the corner the track turns (hidden everywhere else) */
+.nt-num, .nt-link { display: none; }
 
 /* number cards */
 .nt-card {
@@ -98,6 +101,64 @@
 @keyframes nt-go { 0% { transform: translateX(0); } 14% { transform: translateX(14px); } 100% { transform: translateX(-125vw); } }
 
 @media (max-height: 560px) { .nt-wrap { min-height: 560px; } }
+html.is-phone .nt-wrap, html.is-short .nt-wrap { min-height: 0; }   /* the measured layout fits the box given; only the tiny emergency sizes overflow (and scroll) */
 @media (prefers-reduced-motion: reduce) {
   .nt-train.is-going .nt-row { animation-duration: .6s; }
 }
+
+/* ======================================================================== phones (is-phone) ========================================================================
+   Banner on one or two lines with an icon-sized Read button; the train wraps onto two rows (engine + first carriages, then the rest) joined by a
+   track that turns the corner; every carriage is numbered; the tray below shows every card at once. js/games/train.js measures the card size. */
+html.is-phone .nt-play { --wh: 14px; --ew: 50px; --tpad: 8px; --tgap: 8px; --cg: 6px; }
+html.is-phone .nt-rule { gap: 8px; padding: 6px 8px 6px 14px; }
+html.is-phone .nt-no, html.is-phone .nt-sub { display: none; }
+html.is-phone .nt-rule-text { font-size: 21px; line-height: 1.15; }
+html.is-phone .nt-rule .read-btn { flex: none; width: 44px; min-height: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 22px; }
+html.is-phone .nt-rule .read-btn span:last-child { display: none; }
+
+html.is-phone .nt-train { gap: 0; }
+html.is-phone .nt-row { padding: 28px 0 4px 0; }
+html.is-phone .nt-link + .nt-row { padding-top: 4px; }
+html.is-phone .nt-car::before { left: -8px; width: 9px; height: 6px; top: calc(var(--ch) * .55); }
+html.is-phone .nt-row > .nt-car:first-child::before { display: none; }
+html.is-phone .nt-row > .nt-engine + .nt-car::before { display: block; }
+html.is-phone .nt-tag { top: -26px; font-size: 16px; }
+html.is-phone .nt-tag-start, html.is-phone .nt-tag-end { left: 24px; right: auto; text-align: left; }
+html.is-phone .nt-slot { border-width: 2px; border-radius: 12px; }
+html.is-phone .nt-slot.is-full { border-width: 2px; }
+html.is-phone .nt-slot .nt-card { margin: -2px; border-radius: 11px; }
+html.is-phone .nt-wheel { box-shadow: 0 0 0 2px var(--ink); }
+html.is-phone .nt-num {
+  display: flex; position: absolute; left: -5px; top: -8px; z-index: 2; width: 22px; height: 22px; border-radius: 50%;
+  align-items: center; justify-content: center; background: var(--ink); color: #fff; border: 2px solid #fff;
+  font-size: 16px; font-weight: 900; line-height: 1; pointer-events: none;
+}
+html.is-phone .nt-link { display: block; position: relative; flex: none; height: 36px; }
+html.is-phone .nt-link i { position: absolute; display: block; background: var(--ink); border-radius: 2px; }
+html.is-phone .nt-l-h { top: 5px; height: 5px; left: calc(var(--cw) / 2 - 2px); width: calc(var(--ew) + var(--cg) + (var(--split) - 1) * (var(--cw) + var(--cg)) + 5px); }
+html.is-phone .nt-l-r { top: 0; height: 10px; width: 5px; left: calc(var(--ew) + var(--cg) + (var(--split) - 1) * (var(--cw) + var(--cg)) + var(--cw) / 2 - 2px); }
+html.is-phone .nt-l-l { top: 5px; bottom: -2px; width: 5px; left: calc(var(--cw) / 2 - 2px); border-radius: 2px 2px 0 0; }
+html.is-phone .nt-l-l::after { content: ""; position: absolute; left: -6px; bottom: -4px; border: 8.5px solid transparent; border-top: 10px solid var(--ink); border-bottom: 0; }
+
+html.is-phone .nt-eng-body { height: calc(var(--ch) - 28px); min-height: 32px; border-width: 2px; border-radius: 16px 12px 6px 6px; padding: 2px; }
+html.is-phone .nt-eng-window { border-width: 2px; }
+html.is-phone .nt-eng-lamp { width: 11px; height: 11px; border-width: 2px; left: -2px; bottom: 5px; }
+html.is-phone .nt-eng-stack { left: 8px; top: 5px; width: 15px; height: 24px; }
+html.is-phone .nt-eng-stack::before { left: -4px; top: -5px; width: 23px; height: 7px; }
+html.is-phone .nt-puff { font-size: 26px; }
+
+html.is-phone .nt-card { padding: 12px 3px 3px; overflow: visible; border-width: 2px; border-radius: 12px; gap: 3px; box-shadow: 0 3px 0 rgba(31, 42, 68, .18); }
+html.is-phone .nt-bar { width: 88%; height: 16px; border-width: 2px; border-radius: 5px; }
+html.is-phone .nt-ans { font-size: 18px; }
+html.is-phone .nt-badge { width: 20px; height: 20px; font-size: 16px; top: -7px; right: 2px; border-width: 1.5px; z-index: 2; }
+html.is-phone .nt-card.is-selected { transform: translateY(-4px); box-shadow: 0 0 0 3px var(--sun), 0 3px 0 rgba(31, 42, 68, .18); }
+
+html.is-phone .nt-tray { border-radius: 16px; }
+html.is-phone .nt-tray.is-empty::after { font-size: 20px; }
+
+/* ======================================================================== short landscape (is-short) ======================================================================== */
+html.is-short .nt-rule { padding-top: 4px; padding-bottom: 4px; }
+html.is-short .nt-no, html.is-short .nt-sub { display: none; }
+html.is-short .nt-rule-text { font-size: clamp(22px, 3.4vw, 30px); }
+html.is-short .nt-rule .read-btn { min-height: 44px; height: 44px; padding: 0 16px; font-size: 18px; }
+html.is-short .nt-tag { font-size: 16px; top: -24px; }

@@ -165,6 +165,7 @@ button:focus:not(:focus-visible) { outline: none; }
 
 /* ---------- home ---------- */
 .home {
+  overscroll-behavior: contain;
   align-items: center; justify-content: flex-start; gap: clamp(10px, calc(var(--uh) * 3), 34px);
   padding-top: max(84px, calc(env(safe-area-inset-top) + 74px)); overflow-y: auto; overflow-x: hidden;
   background:
@@ -208,7 +209,7 @@ button:focus:not(:focus-visible) { outline: none; }
 .ic-bar i { display: block; height: 100%; background: var(--sun); }
 
 /* ---------- island map ---------- */
-.map-screen { padding-bottom: 0; overflow-y: auto; }
+.map-screen { padding-bottom: 0; overflow-y: auto; overscroll-behavior: contain; }
 .map-screen.theme-bay { background: linear-gradient(180deg, #9BE0FF 0%, #D9F5FF 34%, #A8E68C 35%, #78CF63 100%); }
 .map-screen.theme-cove { background: linear-gradient(180deg, #FFD9A0 0%, #FFEFD0 18%, #7FDCE0 19%, #2EC4B6 60%, #1B9AAA 100%); }
 .map-screen.theme-rock { background: radial-gradient(circle at 82% 16%, #6C4FC0 0, transparent 34%), linear-gradient(180deg, #17174A 0%, #342372 100%); }
@@ -222,7 +223,8 @@ button:focus:not(:focus-visible) { outline: none; }
 .trail path { fill: none; stroke-linecap: round; }
 .trail-under { stroke: rgba(31, 42, 68, .28); stroke-width: 22px; }
 .trail-dash { stroke: #FFF8E7; stroke-width: 7px; stroke-dasharray: 1 16; }
-.stone-wrap { position: absolute; z-index: 3; transform: translate(-50%, -50%); width: var(--stone); height: var(--stone); }
+.stone-wrap { position: absolute; z-index: 3; transform: translate(-50%, -50%); width: var(--stone); height: var(--stone); left: var(--x); top: var(--y); }
+.trail-phone { display: none; }
 .stone {
   position: relative; width: 100%; height: 100%; padding: 0;
   display: flex; align-items: center; justify-content: center;
@@ -297,7 +299,7 @@ button:focus:not(:focus-visible) { outline: none; }
 @keyframes sq-nudge { 0% { transform: translateY(-150%); opacity: 0; } 9% { transform: translateY(0); opacity: 1; } 91% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-150%); opacity: 0; } }
 
 /* ---------- overlays (result, chest, settings) ---------- */
-.overlay { position: absolute; inset: 0; z-index: 40; display: flex; padding: var(--pad); background: rgba(31, 42, 68, .55); animation: sq-fade .25s ease-out both; overflow-x: hidden; overflow-y: auto; }
+.overlay { overscroll-behavior: contain; position: absolute; inset: 0; z-index: 40; display: flex; padding: var(--pad); background: rgba(31, 42, 68, .55); animation: sq-fade .25s ease-out both; overflow-x: hidden; overflow-y: auto; }
 .overlay-card { position: relative; z-index: 2; margin: auto; flex: none; width: min(clamp(520px, 46vw, 680px), 100%); padding: clamp(16px, calc(var(--uh) * 4), 34px) 34px clamp(18px, calc(var(--uh) * 4.4), 38px); text-align: center; display: flex; flex-direction: column; align-items: center; gap: clamp(8px, calc(var(--uh) * 2), 18px); }
 .overlay-card h2 { margin: 0; font-size: clamp(28px, 4vw, 40px); font-weight: 900; }
 .overlay-card p { margin: 0; font-size: clamp(19px, calc(var(--uh) * 3), 24px); font-weight: 700; color: var(--muted); }
@@ -345,6 +347,146 @@ button:focus:not(:focus-visible) { outline: none; }
   .home-title-row .home-sub { text-align: center; }
   .stone-label { font-size: 18px; padding: 2px 10px; white-space: normal; width: max-content; max-width: 150px; }   /* narrow screen: labels wrap so neighbours never touch */
 }
+/* island cards as rows (art on the left): phones, and portrait tablets under 700 wide such as 600x900; wider portrait iPads keep the 760px layout above */
+@media (orientation: portrait) and (max-width: 700px) {
+  .island-row { width: min(460px, 100%); gap: 10px; }
+  .island-card {
+    display: grid; grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: auto auto auto; align-content: center; align-items: center;
+    column-gap: 12px; row-gap: 2px; padding: 0 56px 0 0; text-align: left; min-height: 92px;
+  }
+  .ic-art { grid-row: 1 / span 3; grid-column: 1; align-self: stretch; width: 92px; height: auto !important; min-height: 92px; font-size: 48px; }
+  .ic-name { grid-column: 2; margin-top: 0; font-size: 21px; line-height: 1.2; }
+  .ic-stars { grid-column: 2; }
+  .ic-bar { display: block; grid-column: 2; width: 100%; max-width: 150px; height: 12px; }
+  .ic-sticker, .ic-lock { top: 50%; right: 8px; transform: translateY(-50%); width: 40px; height: 40px; font-size: 22px; }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  .stone-label { max-width: 148px; padding: 2px 8px; }
+  .stone-pip { left: -38px; top: 30px; font-size: 46px; }   /* the fox must not run off the left edge beside the first stone */
+  html:not(.is-phone) .decor { font-size: 44px !important; }   /* 600-wide tablets: smaller scenery, placed by app.js into free space (as on phones) */
+  .decor { left: var(--dl) !important; top: var(--dt) !important; animation: none; }
+  .decor.d-off { display: none; }
+}
+
+/* ==========================================================================
+   Phones and small tablets. core.js puts exactly one of these on <html>: is-phone (portrait, under 600 wide), is-short (landscape,
+   480 to under 640 tall) or is-rotate (landscape, under 480 tall); no class = the regular iPad layout, which none of this touches.
+   Minimums here: text 16px, questions/number sentences/options 18px, tap targets 44px.
+   ========================================================================== */
+html.is-phone { --tap: 48px; --story-size: 18px; }
+html.is-short { --tap: 46px; --story-size: 18px; }
+
+/* the "turn your phone upright" card: always in the page, shown only under is-rotate; the app underneath is hidden but never unmounted */
+.rotate-card {
+  display: none; position: fixed; inset: 0; z-index: 1000; align-items: center; justify-content: center; gap: 24px; text-align: center;
+  padding: max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, #CFC4FA 0%, #E3F6F3 55%, var(--sun-soft) 100%); color: var(--ink);
+}
+html.is-rotate .rotate-card { display: flex; }
+html.is-rotate #app { visibility: hidden; pointer-events: none; }
+.rc-art { display: flex; align-items: center; gap: 14px; flex: none; }
+.rc-pip { font-size: 72px; line-height: 1; filter: drop-shadow(0 5px 0 rgba(31, 42, 68, .18)); }
+.rc-phone { font-size: 56px; line-height: 1; display: inline-block; transform-origin: 50% 60%; animation: rc-turn 2.6s ease-in-out infinite; }
+.rc-text { margin: 0; max-width: min(460px, 62vw); font-size: 24px; font-weight: 900; line-height: 1.25; }
+@keyframes rc-turn { 0%, 15% { transform: rotate(-90deg); } 55%, 100% { transform: rotate(0); } }
+
+/* ---------- phone: shell ---------- */
+html.is-phone .screen:not(.round-screen) { padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+html.is-phone .btn { padding: 0 18px; font-size: 19px; }
+html.is-phone .round-btn { width: 44px; height: 44px; font-size: 22px; }
+html.is-phone .chip { min-height: 44px; padding: 2px 12px; font-size: 16px; }
+
+/* home: Pip and the title in one row, the three islands as rows (art on the left), the star total and cog on top */
+html.is-phone .home { padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+html.is-phone .home-top { position: static; align-self: stretch; flex: none; }
+html.is-phone .home-title-row { flex-direction: row; gap: 10px; text-align: left; flex: none; }
+html.is-phone .home-title-row .home-sub { text-align: left; }
+html.is-phone .home-pip { font-size: 52px; }
+html.is-phone .home-title { font-size: clamp(28px, 9.4vw, 40px); line-height: 1.2; -webkit-text-stroke-width: 2px; text-shadow: 0 3px 0 var(--ink); }
+html.is-phone .home-sub { font-size: 16px; margin-top: 2px; line-height: 1.3; }
+/* (the island rows are styled in the portrait media query below, shared with 600-700 wide tablets) */
+
+/* island map: a vertical trail, five stones then the chest, zigzagging down the screen with each label beside its stone */
+html.is-phone .ic-stars { font-size: 16px; }
+html.is-phone .map-screen { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+html.is-phone .map-head { gap: 8px; flex: none; }
+html.is-phone .map-title .panel { font-size: 19px; padding: 2px 10px; gap: 6px; text-align: center; line-height: 1.15; }
+html.is-phone .map-title .panel span:first-child { display: none; }
+html.is-phone .map-stage { flex: 1 0 auto; min-height: 520px; margin-top: 6px; --stone: 60px; }
+html.is-phone .trail-reg { display: none; }
+html.is-phone .trail-phone { display: block; }
+html.is-phone .trail-under { stroke-width: 16px; }
+html.is-phone .trail-dash { stroke-width: 6px; }
+html.is-phone .stone-wrap { left: var(--px); top: var(--py); }
+html.is-phone .stone { border-width: 3px; box-shadow: 0 5px 0 rgba(31, 42, 68, .45); }
+html.is-phone .stone.is-next { box-shadow: 0 5px 0 var(--ink), 0 0 0 6px rgba(255, 210, 63, .5); }
+html.is-phone .stone-num { width: 26px; height: 26px; top: -8px; left: -8px; font-size: 16px; }
+html.is-phone .stone-lock { font-size: 18px; bottom: 2px; right: 2px; }
+html.is-phone .stone-label, html.is-phone .stone-wrap.is-first .stone-label {
+  top: 50%; left: calc(100% + 12px); right: auto; transform: translateY(-50%); width: max-content; max-width: calc((100vw - 20px) * .8 - 50px);
+  text-align: left; font-size: 16px; padding: 3px 10px; white-space: normal;
+}
+html.is-phone .stone-label.has-skill { padding: 3px 10px 4px; border-radius: 14px; }
+html.is-phone .stone-skill { font-size: 16px; }
+html.is-phone .stone-wrap.is-r .stone-label { left: auto; right: calc(100% + 12px); text-align: right; }
+html.is-phone .stone-pip { left: -22px; top: auto; bottom: -12px; font-size: 38px; }
+html.is-phone .stone-wrap.is-r .stone-pip { left: auto; right: -22px; }
+html.is-phone .chest-sticker { top: -2px; font-size: 30px; }
+html.is-phone .decor { font-size: 30px !important; }
+html.is-phone .decor, html.is-short .decor { left: var(--dl) !important; top: var(--dt) !important; animation: none; }   /* placed by app.js into free space */
+html.is-phone .decor.d-off, html.is-short .decor.d-off { display: none; }
+
+/* round top bar: close button, game name on one line, the dots with a short count; the subtitle is dropped */
+html.is-phone .round-top { gap: 8px; padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 5px max(10px, env(safe-area-inset-left)); }
+html.is-phone .round-title { font-size: 18px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+html.is-phone .rt-sub, html.is-phone .pc-l { display: none; }
+html.is-phone .round-top .round-progress { gap: 6px; padding: 0; min-height: 0; border: 0; background: none; font-size: 16px; }
+html.is-phone .pip { width: 11px; height: 11px; }
+html.is-phone .pips { gap: 4px; }
+/* Pip's nudge: a full-width bubble straight under the top bar, over the top of the game for the usual few seconds; tap it to dismiss */
+html.is-phone .nudge { max-width: calc(100% - 20px); gap: 8px; }
+html.is-phone .round-top > .nudge { top: calc(100% + 6px); left: 8px; right: 8px; width: auto; max-width: none; pointer-events: auto; cursor: pointer; align-items: flex-start; }
+html.is-phone .nudge-pip { width: 36px; height: 36px; font-size: 22px; border-width: 2px; }
+html.is-phone .nudge-bubble { font-size: 16px; padding: 6px 12px; flex: 1 1 auto; min-width: 0; border-radius: 16px 16px 16px 6px; }
+html.is-phone .round-top.is-nudging .round-title { opacity: 1; }
+html.is-phone .round-body { padding: var(--pad) max(10px, env(safe-area-inset-right)) max(var(--pad), env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+
+/* overlays: result, chest, settings, the grown-ups gate, and the "still being built" placeholder */
+html.is-phone .overlay { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+html.is-phone .overlay-card { width: 100%; max-width: 520px; padding: 16px 16px 18px; gap: 10px; }
+html.is-phone .overlay-card h2 { font-size: 26px; line-height: 1.2; }
+html.is-phone .overlay-card p { font-size: 18px; }
+html.is-phone .overlay-btns { flex-direction: column; align-items: stretch; width: 100%; gap: 10px; margin-top: 4px; }
+html.is-phone .big-stars { font-size: 56px; }
+html.is-phone .big-sticker { font-size: 64px; }
+html.is-phone .settings-card { width: 100%; padding: 12px 14px 14px; gap: 8px; }
+html.is-phone .settings-scroll .settings-row { flex-direction: column; gap: 10px; }
+html.is-phone .settings-h { font-size: 20px; }
+html.is-phone .settings-help { font-size: 16px !important; }
+html.is-phone .voice-pick { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 8px; align-items: center; font-size: 17px; min-height: 48px; padding: 4px 10px; }
+html.is-phone .voice-tag { grid-column: 2; justify-self: start; font-size: 16px; }
+html.is-phone .voice-try { min-height: 48px; align-self: center; padding: 0 12px; font-size: 17px; border-radius: 18px; }
+html.is-phone .speed-btn { min-height: 48px; }
+html.is-phone .gate-options { gap: 10px; }
+html.is-phone .placeholder { padding: 20px 18px; gap: 12px; }
+html.is-phone .placeholder .ph-emoji { font-size: 56px; }
+html.is-phone .placeholder h2 { font-size: 24px; }
+html.is-phone .placeholder p { font-size: 18px; }
+
+/* ---------- short landscape (480 to under 640 tall): the iPad landscape layout, tightened ---------- */
+html.is-short .screen:not(.round-screen) { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+html.is-short .round-btn { width: 46px; height: 46px; font-size: 24px; }
+html.is-short .round-top { gap: 10px; padding-top: max(3px, env(safe-area-inset-top)); padding-bottom: 4px; }
+html.is-short .round-top > .nudge { top: 1px; pointer-events: auto; cursor: pointer; }   /* a real, tappable bubble above the faded title (tap to dismiss), like the phone's */
+html.is-short .nudge-pip { width: 46px; height: 46px; font-size: 28px; border-width: 2px; }
+html.is-short .nudge-bubble { padding: 4px 12px; }
+html.is-short .btn { padding: 0 24px; }
+html.is-short .voice-pick, html.is-short .voice-try, html.is-short .speed-btn { min-height: 46px; }
+html.is-short .settings-card { padding-top: 10px; padding-bottom: 12px; }
+html.is-short .map-stage { --stone: clamp(56px, min(10vw, calc(var(--uh) * 13.5)), 100px); }
+html.is-short .stone-label { top: calc(100% + 14px); font-size: 16px; padding: 2px 10px; }
+html.is-short .stone-skill { font-size: 16px; }
+html.is-short .stone-num { font-size: 16px; width: 28px; height: 28px; }
 
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {

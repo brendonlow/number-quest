@@ -159,6 +159,9 @@
   /* ======================================================================== the game ======================================================================== */
   var GAP = 10, PLACES = ['ones', 'tens', 'hundreds', 'thousands'];
   var FS = [44, 40, 36, 32, 28, 26, 24];
+  var FS_SMALL = [40, 36, 32, 28, 26, 24, 22, 20, 18];   // landscape phones (is-short): labels may go down to 18px
+  var FS_PHONE = [28, 26, 24, 22, 20, 18];
+  function sizeClass() { var c = document.documentElement.classList; return c.contains('is-phone') ? 'phone' : c.contains('is-short') ? 'short' : 'regular'; }
 
   // Every string a child can have read to them (and the card labels and hint text), for tests/speech.test.mjs.
   function speechStrings(round) {
@@ -173,7 +176,7 @@
       var el = SQ.ui.el;
       var trains = round.trains, ti = 0, tr = null, n = 0;
       var timers = [], offs = [], dragOffs = [], ro = null, dead = false, ready = false, moving = false, fitting = false;
-      var slots = [], locked = [], given = [], tray = [], cards = [], carEls = [], slotEls = [], rows = [];
+      var slots = [], locked = [], given = [], tray = [], cards = [], carEls = [], slotEls = [], rows = [], link = null;
       var sel = null, mistakes = 0, busy = false, level = 0;
       var wrap, playEl, trainEl, trayEl, engine;
 
@@ -191,19 +194,21 @@
         dragOffs.forEach(function (f) { try { f(); } catch (e) { /* ignore */ } });
         dragOffs = [];
         playEl.innerHTML = '';
-        slots = []; locked = []; given = []; cards = []; carEls = []; slotEls = []; rows = []; sel = null; busy = true; mistakes = mistakes || 0;
+        slots = []; locked = []; given = []; cards = []; carEls = []; slotEls = []; rows = []; link = null; sel = null; busy = true; mistakes = mistakes || 0;
         setReady(false);
         for (var k = 0; k < n; k++) { slots.push(null); locked.push(false); given.push(false); }
         tr.locked.forEach(function (k2) { slots[k2] = k2; locked[k2] = true; given[k2] = true; });
         tray = tr.tray.slice();
 
+        var readBtn = SQ.ui.readButton(function () { return tr.rule; });
+        readBtn.setAttribute('aria-label', 'Read it to me');
         var banner = el('div', 'nt-rule panel panel-soft', [
           el('div', 'nt-rule-main', [
             el('div', { class: 'nt-no', text: 'Train ' + (i + 1) + ' of ' + trains.length }),
             el('h2', { class: 'nt-rule-text', text: tr.rule }),
             el('div', { class: 'nt-sub', text: 'Drag the cards onto the train.' })
           ]),
-          SQ.ui.readButton(function () { return tr.rule; })
+          readBtn
         ]);
 
         engine = el('div', 'nt-engine', [
@@ -215,6 +220,7 @@
         tr.cards.forEach(function (c, idx) {
           var slot = el('div', { class: 'nt-slot', dataset: { car: idx } });
           var car = el('div', { class: 'nt-car', dataset: { carriage: idx } }, [slot, el('div', 'nt-wheels', [el('i', 'nt-wheel'), el('i', 'nt-wheel')])]);
+          car.appendChild(el('div', { class: 'nt-num', 'aria-hidden': 'true', text: String(idx + 1) }));   // phone: carriage numbers make the order plain
           if (idx === 0 && tr.startLabel) car.appendChild(el('div', { class: 'nt-tag nt-tag-start', text: tr.startLabel }));
           if (idx === n - 1 && tr.endLabel) car.appendChild(el('div', { class: 'nt-tag nt-tag-end', text: tr.endLabel }));
           car.addEventListener('click', function () { tapCar(idx); });
@@ -268,10 +274,13 @@
         wrap.style.setProperty('--cw', c.cw + 'px');
         wrap.style.setProperty('--ch', c.ch + 'px');
         wrap.style.setProperty('--fs', c.fs + 'px');
+        wrap.style.setProperty('--split', String(c.split));
         playEl.classList.toggle('is-compact', c.level === 1);
-        if (trainEl._split !== c.split) {
-          trainEl._split = c.split;
+        var key = c.split + (c.phone ? 'p' : '');
+        if (trainEl._split !== key) {
+          trainEl._split = key;
           rows.forEach(function (r) { r.remove(); });
+          if (link) { link.remove(); link = null; }
           rows = [];
           var row = el('div', 'nt-row'); row.appendChild(engine);
           rows.push(row);
@@ -280,19 +289,61 @@
             row.appendChild(carEls[k]);
           }
           rows.forEach(function (r) { trainEl.appendChild(r); });
+          // phone: the track turns the corner from the end of the first row to the start of the second
+          if (c.phone && rows.length > 1) {
+            link = el('div', { class: 'nt-link', 'aria-hidden': 'true' }, [el('i', 'nt-l-h'), el('i', 'nt-l-r'), el('i', 'nt-l-l')]);
+            trainEl.insertBefore(link, rows[1]);
+          }
         }
-        var tpad = c.level ? 8 : 14;
+        var tpad = c.phone ? 8 : c.level ? 8 : 14, tg = c.phone ? 8 : GAP;
         var inner = Math.max(1, trayEl.clientWidth - 2 * tpad);
-        var per = Math.max(1, Math.floor((inner + GAP) / (c.cw + GAP)));
+        var per = Math.max(1, Math.floor((inner + tg) / (c.cw + tg)));
         var trows = Math.ceil(n / per);
-        trayEl.style.minHeight = (trows * c.ch + (trows - 1) * GAP + 2 * tpad + 6) + 'px';
+        trayEl.style.minHeight = (trows * c.ch + (trows - 1) * tg + 2 * tpad + 6) + 'px';
       }
       function playFits() { return playEl.scrollHeight <= playEl.clientHeight + 1 && playEl.scrollWidth <= playEl.clientWidth + 1; }
       function textFits() {
+        var room = sizeClass() === 'phone' ? 8 : 0;   // phone: the label keeps a little air from the card's edges
         return cards.every(function (c) {
           var l = c.firstChild;
-          return c.scrollHeight <= c.clientHeight + 1 && c.scrollWidth <= c.clientWidth + 1 && l.scrollWidth <= l.clientWidth + 1;
+          return c.scrollHeight <= c.clientHeight + 1 && c.scrollWidth <= c.clientWidth + 1 && l.scrollWidth <= l.clientWidth + 1 &&
+            (!room || l.getBoundingClientRect().width <= c.clientWidth - 4 - room);
         });
+      }
+      // Largest card height that lets the whole play area fit, for a given base setting (null when even the smallest does not fit).
+      function growCard(c, lo, hiMax) {
+        var hi = hiMax;
+        setVars(Object.assign({}, c, { ch: lo }));
+        if (!playFits()) return null;
+        while (hi - lo > 3) {
+          var mid = Math.floor((hi + lo) / 2);
+          setVars(Object.assign({}, c, { ch: mid }));
+          if (playFits()) lo = mid; else hi = mid;
+        }
+        return lo;
+      }
+      function fitFont(c, list) {
+        for (var f = 0; f < list.length; f++) { c.fs = list[f]; setVars(c); if (textFits()) return list[f]; }
+        return 0;
+      }
+      // Phone: engine + about half the carriages on the first row, the rest on a second row; the tray below with every card showing.
+      function fitPhone(W) {
+        var tpad = 8, engW = 50, cg = 6, tg = 8, best = null;
+        var split = n > 3 ? Math.ceil(n / 2) : n;
+        var cwMax = Math.min(104, Math.floor((W - engW - split * cg) / split));
+        var cws = [];
+        [cwMax].concat(indexList(n).map(function (q) { return Math.min(cwMax, Math.floor((W - 2 * tpad - q * tg) / (q + 1))); })).forEach(function (v) { if (v >= 56 && cws.indexOf(v) < 0) cws.push(v); });
+        cws.forEach(function (cw) {
+          var c = { level: 0, phone: true, split: split, cw: cw, fs: FS_PHONE[FS_PHONE.length - 1], ch: 0 };
+          var ch = growCard(c, 56, Math.min(120, Math.round(cw * 1.25)));
+          if (!ch) return;
+          c.ch = ch;
+          var fs = fitFont(c, FS_PHONE);
+          if (!fs || !playFits()) return;
+          c.fs = fs; c.score = Math.min(ch, 92) + cw * 0.3 + fs * 1.5;
+          if (!best || c.score > best.score) best = c;
+        });
+        return best || { level: 0, phone: true, split: split, cw: Math.max(56, Math.min(cwMax, 104)), ch: 56, fs: FS_PHONE[FS_PHONE.length - 1] };
       }
       function layout() {
         if (!playEl || !tr || fitting) return;
@@ -300,6 +351,9 @@
         if (!W || !H) return;
         fitting = true;
         try {
+          var cls = sizeClass();
+          if (cls === 'phone') { setVars(fitPhone(W)); return; }
+          var small = cls === 'short', cwMin = small ? 64 : 100, chMin = small ? 56 : 72, fsList = small ? FS_SMALL : FS;
           var splits = [n]; if (n > 3) splits.push(Math.ceil(n / 2));
           var best = null;
           for (var lv = 0; lv < 2 && !(best && best.ch >= 104); lv++) {
@@ -308,20 +362,13 @@
               var cwMax = Math.min(210, Math.floor((W - engW - split * GAP) / split));
               var cwTray = Math.floor((W - 2 * tpad - (n - 1) * GAP) / n);
               var cws = [];
-              [cwMax, Math.min(cwMax, cwTray), cwMax - 30].forEach(function (v) { if (v >= 100 && cws.indexOf(v) < 0) cws.push(v); });
+              [cwMax, Math.min(cwMax, cwTray), cwMax - 30].forEach(function (v) { if (v >= cwMin && cws.indexOf(v) < 0) cws.push(v); });
               cws.forEach(function (cw) {
-                var c = { level: lv, split: split, cw: cw, fs: FS[FS.length - 1], ch: 0 };
-                var lo = 72, hi = Math.min(210, Math.round(cw * 1.7));
-                setVars(Object.assign({}, c, { ch: lo }));
-                if (!playFits()) return;
-                while (hi - lo > 3) {
-                  var mid = Math.floor((hi + lo) / 2);
-                  setVars(Object.assign({}, c, { ch: mid }));
-                  if (playFits()) lo = mid; else hi = mid;
-                }
-                c.ch = lo;
-                var fsOk = null;
-                for (var f = 0; f < FS.length && !fsOk; f++) { c.fs = FS[f]; setVars(c); if (textFits()) fsOk = FS[f]; }
+                var c = { level: lv, split: split, cw: cw, fs: fsList[fsList.length - 1], ch: 0 };
+                var ch = growCard(c, chMin, Math.min(210, Math.round(cw * 1.7)));
+                if (!ch) return;
+                c.ch = ch;
+                var fsOk = fitFont(c, fsList);
                 if (!fsOk || !playFits()) return;
                 c.fs = fsOk; c.score = c.ch + c.cw * 0.3 + c.fs * 0.8 + (split === n ? 24 : 0);
                 if (!found || c.score > found.score) found = c;
@@ -331,7 +378,7 @@
           }
           if (!best) {
             var sp = splits[splits.length - 1];
-            best = { level: 1, split: sp, cw: Math.max(100, Math.min(200, Math.floor((W - 72 - sp * GAP) / sp))), ch: 100, fs: 24 };
+            best = { level: 1, split: sp, cw: Math.max(cwMin, Math.min(200, Math.floor((W - 72 - sp * GAP) / sp))), ch: small ? 56 : 100, fs: small ? 18 : 24 };
           }
           setVars(best);
         } finally { fitting = false; }
@@ -485,6 +532,8 @@
       SQ.debug.trainGoto = function (i) { startTrain(i); };
 
       startTrain(0);
+      var onClass = function () { if (!moving) layout(); };
+      window.addEventListener('sq:sizeclass', onClass); offs.push(function () { window.removeEventListener('sq:sizeclass', onClass); });
       if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(function () { if (!moving) layout(); }); ro.observe(playEl); }
       else { var onR = function () { if (!moving) layout(); }; window.addEventListener('resize', onR); offs.push(function () { window.removeEventListener('resize', onR); }); }
 

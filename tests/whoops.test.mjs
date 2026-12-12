@@ -43,7 +43,14 @@ async function main() {
     if (d.method === 'Network.loadingFailed') problems.push('request failed: ' + d.params.errorText + ' ' + d.params.requestId);
     if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) problems.push('HTTP ' + d.params.response.status + ' ' + d.params.response.url);
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // no call can hang the suite: a CDP call with no reply in 25 s fails, naming it; a closed socket fails every call still waiting
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    const t = setTimeout(() => { pending.delete(i); rej(new Error(`CDP ${method} got no reply in 25s ${JSON.stringify(params).slice(0, 100)}`)); }, 25000);
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('CDP socket closed (Chrome went away) while a call was waiting')); pending.clear(); };
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(() => { ${/\breturn\b/.test(expr) ? expr : 'return (' + expr + ')'} })()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text));
@@ -75,7 +82,12 @@ async function main() {
   const card = (i) => `.wr-line[data-i="${i}"]`;
 
   // Layout + size rules for the whole game area at the current viewport.
+  // Measure only once every finite animation and transition has finished. A screen fades in with transform: scale(.985) for 300 ms (.screen in
+  // base.css), and getBoundingClientRect() includes the transform: the 56px Read it to me button measures 55.2px during that time, so a slow or
+  // busy machine (or a late first frame) could catch it mid-animation and fail "tap target 55px". Waiting for the animations is the principled fix.
+  const settle = (label) => wait(`return document.getAnimations().every((a) => { const t = a.effect && a.effect.getComputedTiming(); return !t || !isFinite(t.endTime) || a.playState === 'finished' || a.playState === 'idle'; })`, 'animations to finish before measuring ' + label, 8000);
   async function layout(label) {
+    await settle(label);
     const res = await evalJs(`
       const problems = [];
       const body = document.querySelector('.round-body');
@@ -248,10 +260,96 @@ async function main() {
     }
   }
 
+  /* ---------- phone and short runs: touch, device scale factor 2, STRICT taps (second Chrome on SQ_WHOOPS_PHONE_PORT / SQ_WHOOPS_PHONE_CDP, default 8383 / 9483) ---------- */
+  await phoneRuns();
+
   ok(problems.length === 0, 'zero console errors and failed requests' + (problems.length ? ': ' + problems.join(' | ') : ''));
   writeFileSync(path.join(shotDir, 'whoops-index.md'), '# Whoops! Robot screenshots (Number Quest)\n\n' + SHOTS.map((s) => `- ${path.join(shotDir, s)}: ${s.replace('whoops-', '').replace('.png', '').replace(/-/g, ' ')}`).join('\n') + '\n');
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   ws.close();
+}
+
+
+/* A perfect round and a round with misses on every island at 390x660, 360x600 and 960x540, by real touch taps only (the harness's strict mode asserts
+   every target is on screen and is what a finger would hit, and never scrolls programmatically). Optional screenshots of five states at five sizes
+   into SQ_WHOOPS_SHOTS (a folder), named <w>x<h>-whoops-<state>.png. */
+async function phoneRuns() {
+  const { startHarness } = await import('./lib/harness.mjs');
+  const h = await startHarness({ httpPort: process.env.SQ_WHOOPS_PHONE_PORT || '8383', cdpPort: process.env.SQ_WHOOPS_PHONE_CDP || '9483', userData: '/tmp/chrome-nq-whoops-phone', shotDir: path.join(shotDir, 'phone') });
+  const { BASE, evalJs, wait, click, size, nav } = h;
+  const url = (i, seed) => `${BASE}?play=whoops:${i}&unlock=1&seed=${seed}`;
+  const card = (i) => `.wr-line[data-i="${i}"]`;
+  const roundNow = () => evalJs(`JSON.parse(JSON.stringify(SQ.debug.round))`);
+  const idx = (R, wrong) => R.lines.map((l, i) => [l, i]).filter(([l]) => l.wrong === wrong).map(([, i]) => i);
+  const stars = () => evalJs(`document.querySelectorAll('[data-overlay="result"] .big-stars span:not(.is-empty)').length`);
+  const result = async (label) => { await wait(`!!document.querySelector('[data-overlay="result"]')`, 'result ' + label, 9000); await sleep(200); };
+  const counter = () => evalJs(`document.querySelector('.wr-count').textContent.replace(/\\s+/g, ' ').trim()`);
+  const nudgeUp = () => evalJs(`!!document.querySelector('.nudge-bubble')`);
+  const nudgeText = () => evalJs(`document.querySelector('.nudge-bubble') ? document.querySelector('.nudge-bubble').textContent : ''`);
+  // a child taps the nudge away when it is in the way
+  const dismiss = async () => { if (h.cur.cls === 'phone' && await nudgeUp()) {   // on a short screen the nudge sits in the top bar, clear of the game
+     await click('.nudge-bubble'); await sleep(450); } };
+  const tapLine = async (i) => { await dismiss(); await click(card(i)); };
+  console.log('\nPhone runs: touch, strict taps');
+  try {
+    for (const [w, hh] of [[390, 660], [360, 600], [960, 540]]) {
+      await size(w, hh);
+      ok(h.cur.strict, `${w}x${hh}: strict mode is on`);
+      for (let i = 0; i < 3; i++) {
+        const tag = `${w}x${hh} island ${i}`;
+        // perfect round
+        await nav(url(i, 7));
+        let R = await roundNow(); let wr = idx(R, true), rt = idx(R, false);
+        await click('.read-btn'); await click('.read-btn');
+        for (let k = 0; k < 3; k++) {
+          await tapLine(wr[k]);
+          ok(await evalJs(`const c=document.querySelector(${JSON.stringify(card(wr[k]))}).getBoundingClientRect(), d=document.querySelector('.wr-dock').getBoundingClientRect(); return c.bottom <= d.top + 1`), `${tag} perfect: picker does not cover line ${wr[k]}`);
+          await click('.wr-opt', R.lines[wr[k]].right);
+          ok((await counter()) === `Whoopsies fixed: ${k + 1} / 3`, `${tag} perfect: counter ${k + 1} / 3`);
+        }
+        await result(tag + ' perfect');
+        let s = await stars(); ok(s === 3, `${tag} perfect: 3 stars (got ${s})`);
+        // a round with misses: a right line tapped, then a wrong fix option, then play on
+        await nav(url(i, 9));
+        R = await roundNow(); wr = idx(R, true); rt = idx(R, false);
+        await tapLine(rt[0]);
+        ok(await nudgeUp() && (await nudgeText()).includes('That one is right!'), `${tag} misses: tapping a right line shows the nudge`);
+        ok(await evalJs(`document.querySelector(${JSON.stringify(card(rt[0]))}).textContent.includes('checked ✓')`), `${tag} misses: right line is marked checked`);
+        await tapLine(wr[0]);
+        await click('.wr-opt', R.lines[wr[0]].others[0]);
+        ok(await nudgeUp() && (await nudgeText()).includes('Not quite'), `${tag} misses: a wrong option shows the nudge`);
+        await sleep(600);
+        ok(await evalJs(`document.querySelectorAll('.wr-opt:not(:disabled)').length === 2`), `${tag} misses: play continues with 2 options left`);
+        await dismiss();
+        await click('.wr-opt', R.lines[wr[0]].right);
+        for (const k of wr.slice(1)) { await tapLine(k); await click('.wr-opt', R.lines[k].right); }
+        await result(tag + ' misses');
+        s = await stars(); ok(s === 2, `${tag} with 2 misses: 2 stars (got ${s})`);
+      }
+    }
+    ok(h.problems.length === 0, 'phone runs: zero console errors and failed requests' + (h.problems.length ? ': ' + h.problems.join(' | ') : ''));
+
+    if (process.env.SQ_WHOOPS_SHOTS) {
+      const dir = path.resolve(process.env.SQ_WHOOPS_SHOTS);
+      mkdirSync(dir, { recursive: true });
+      for (const [w, hh] of [[390, 660], [360, 600], [320, 500], [960, 540], [600, 900]]) {
+        await size(w, hh); h.setStrict(false);
+        const name = (st) => `${w}x${hh}-whoops-${st}.png`;
+        const sh = async (st) => { await sleep(700); await h.shot(name(st), dir); };
+        await nav(url(1, 7)); let R = await roundNow(); let wr = idx(R, true), rt = idx(R, false);
+        await sh('fresh');
+        await dismiss(); await click(card(wr[0])); await sh('fix-first');
+        let sd = 7; for (; sd < 60; sd++) { await nav(url(1, sd)); R = await roundNow(); if (R.lines[5].wrong) break; }   // a round whose LAST line is a whoopsy
+        await dismiss(); await click(card(5)); await sh('fix-last');
+        await nav(url(1, 7)); R = await roundNow(); wr = idx(R, true); rt = idx(R, false);
+        await dismiss(); await click(card(rt[0])); await sh('right-tapped');
+        await nav(url(1, 7)); await dismiss();
+        for (const k of wr) { await click(card(k)); await click('.wr-opt', R.lines[k].right); }
+        await sh('all-fixed');
+        h.setStrict(true);
+      }
+    }
+  } catch (e) { ok(false, 'phone runs crashed: ' + e.message); } finally { h.cleanup(); }
 }
 
 main().catch((e) => { console.log('ERROR ' + e.message); failures++; }).finally(() => { cleanup(); process.exit(failures ? 1 : 0); });

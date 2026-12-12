@@ -24,7 +24,12 @@
    makePay / makeShare / makeFraction. Take every random choice from rng. Keep the invariants above; the answers test
    (tests/build-answers.test.mjs) re-checks them. Instruction text comes from SQ.buildText (also used by the test).
 
-   Every draggable carries the class bd-item (the shell's touch blocker relies on it). */
+   Every draggable carries the class bd-item (the shell's touch blocker relies on it).
+
+   PHONES AND SMALL TABLETS (is-phone / is-short, see css/build.css): the share job solves its own layout from the room it has
+   (fitSmall: item size 28..52px, groups in rows, a crowded group gets a wider or taller place, the tray holds all that remains in
+   whole rows); the fraction job picks the neatest, biggest grid of spaces; pay is CSS only. Everything re-measures on resize, when a
+   box changes size (a note appears) and on the window's sq:sizeclass event. The regular (iPad) sizing in fitRegular and fit is unchanged. */
 (function () {
   'use strict';
   var SQ = window.SQ;
@@ -176,6 +181,10 @@
     return min;
   }
 
+  // phones and small tablets: the layout is solved from the space it is given (regular keeps the original sizing, unchanged)
+  function small() { var c = SQ.ui.sizeClass(); return c === 'phone' || c === 'short'; }
+  function isPhone() { return SQ.ui.sizeClass() === 'phone'; }
+
   /* =====================================================================
      coins (CSS only). sizes in px; the $2 is smaller than the $1, like the real ones
      ===================================================================== */
@@ -264,13 +273,20 @@
   function makeShareCtl(job, ctx) {
     var el = SQ.ui.el, api = ctx.api, items = [], where = [], offs = [], sel = -1, i, g;
     var colsL = job.groups, colsP = job.groups <= 3 ? job.groups : (job.groups === 4 ? 2 : 3);
-    var plateEls = [], plateItems = [];
+    var plateEls = [], plateItems = [], wasSmall = false;
+    // "Treasure chest 1": a phone shows "Chest 1" (the first words are hidden by CSS on small screens)
+    function nameEl(g) {
+      var words = cap(job.groupName).split(' '), last = words.pop(), kids = [];
+      if (words.length) kids.push(el('span', { class: 'bd-pn-x', text: words.join(' ') + ' ' }));
+      kids.push(el('span', { class: 'bd-pn-w', text: last }), el('span', { text: ' ' + (g + 1) }));
+      return el('span', 'bd-pn', kids);
+    }
     var grid = el('div', { class: 'bd-plates', style: { '--cols-l': String(colsL), '--cols-p': String(colsP) } });
     var trayZone = el('div', { class: 'bd-tray bd-items-tray bd-zone', dataset: { zone: 'tray' } });
     for (g = 0; g < job.groups; g++) {
       var pi = el('div', 'bd-plate-items');
       var pl = el('div', { class: 'bd-plate bd-zone', dataset: { zone: String(g) } }, [
-        el('div', 'bd-plate-name', [el('span', { text: job.groupEmoji, 'aria-hidden': 'true' }), el('span', { text: cap(job.groupName) + ' ' + (g + 1) })]), pi
+        el('div', 'bd-plate-name', [el('span', { text: job.groupEmoji, 'aria-hidden': 'true' }), nameEl(g)]), pi
       ]);
       pl.addEventListener('click', zoneClick(g));
       plateEls.push(pl); plateItems.push(pi); grid.appendChild(pl);
@@ -300,7 +316,11 @@
       offs.push(SQ.drag.attach(it, {
         targets: function () { return plateEls.concat([trayZone]); }, disabled: ctx.busy, radius: 56,
         onStart: function () { if (sel >= 0) { sel = -1; items.forEach(function (x) { x.classList.remove('is-selected'); }); } },
-        onTap: function () { sel = sel === k ? -1 : k; api.sfx('tap'); items.forEach(function (x, j) { x.classList.toggle('is-selected', sel === j); }); },
+        onTap: function () {
+          // phones: a fingertip near a group often lands on an item in it, so with one picked, tapping an item in another place puts the picked one there
+          if (small() && sel >= 0 && sel !== k && where[sel] !== where[k]) { zoneClick(where[k])(); return; }
+          sel = sel === k ? -1 : k; api.sfx('tap'); items.forEach(function (x, j) { x.classList.toggle('is-selected', sel === j); });
+        },
         onDrop: function (t) {
           if (!t) return false;
           var before = snap();
@@ -312,7 +332,139 @@
       return it;
     }
     for (i = 0; i < job.total; i++) { items.push(make(i)); where.push(-1); }
+    /* ---- phones and small tablets: solve the whole share layout from the space we are given ----
+       Items are drawn 28..44px (44px touch area). The groups are laid out in rows (3+2 for five groups on a phone, one row on a
+       short landscape screen); a crowded group gets a wider or taller place, and as a last resort the rows are re-split, so all
+       24 items in one group still fit, never overlapping the next group. The tray holds all that remains, in whole rows. */
+    var SMIN = 28, SMAX = 52, PG = 2, RG = 4, CBX = 20, CBY = 13, nameWA = 102, nameWB = 76, nameHA = 25, nameHB = 46;   // CBX/CBY: border + padding around the items (the 44px touch area of an edge item reaches 8px past it)
+    /* Spacing: every item has a 44px touch area, so neighbours are kept at least TOUCH px apart (centre to centre, both ways) wherever their place
+       has the room. minP is the floor the layout being solved works to: fitSmall tries 44 first and steps down (40, 36, 33, 30) only when nothing
+       fits, then each place spreads its items as far apart as its own box allows (up to 44). Drawn size is separate from spacing: items are drawn
+       28..52px, but pitchOf(s) is never under minP, so a small item gets a wider gap, not a smaller touch area. */
+    var TOUCH = 44, minP = TOUCH;
+    function pitchOf(s) { return Math.max(s + PG, minP); }
+    function stdComp() {
+      var n = job.groups;
+      if (!isPhone() || n <= 3) return [range(0, n)];
+      return n === 4 ? [[0, 1], [2, 3]] : [[0, 1, 2], [3, 4]];
+    }
+    function range(a, b) { var o = []; for (var q = a; q < b; q++) o.push(q); return o; }
+    function allComps(n) {   // every way to split plates 0..n-1 (in order) into rows
+      if (n === 0) return [[]];
+      var out = [], k, rest, r;
+      for (k = 1; k <= n; k++) { rest = allComps(n - k); for (r = 0; r < rest.length; r++) out.push([range(job.groups - n, job.groups - n + k)].concat(rest[r])); }
+      return out;
+    }
+    // one row of plates holding ne[] items each at item size s: the fewest item rows j that fit across the width W
+    function rowPlan(ids, ne, W, s, mode) {
+      var pitch = pitchOf(s), gap = pitch - s, nameW = mode === 'A' ? nameWA : nameWB, nameH = mode === 'A' ? nameHA : nameHB, j, w, sum, i, k;
+      for (j = 1; j <= 24; j++) {
+        w = []; sum = (ids.length - 1) * RG;
+        for (i = 0; i < ids.length; i++) { k = Math.ceil(Math.max(ne[ids[i]], 1) / j); w.push(Math.max(nameW, CBX + k * pitch - gap + 2)); sum += w[i]; }
+        if (sum <= W) return { ids: ids, j: j, w: w, sum: sum, h: CBY + nameH + 2 + j * pitch - gap };
+      }
+      return null;
+    }
+    function planRows(comp, ne, W, H, s, mode, force) {
+      var rows = [], used = -RG, r, rp;
+      for (r = 0; r < comp.length; r++) {
+        rp = rowPlan(comp[r], ne, W, s, mode);
+        if (!rp) return null;
+        rows.push(rp); used += rp.h + RG;
+      }
+      return force || used <= H ? { rows: rows, used: used, s: s, mode: mode } : null;
+    }
+    function solvePlates(W, H, ne) {
+      var modes = ['A', 'B'], std = stdComp(), comps = allComps(job.groups), m, s, c, p, bestStd = null, any = null;
+      for (m = 0; m < 2 && !bestStd; m++) for (s = SMAX; s >= SMIN && !bestStd; s -= 2) bestStd = planRows(std, ne, W, H, s, modes[m]);
+      for (m = 0; m < 2 && !any; m++) for (s = SMAX; s >= SMIN && !any; s -= 2) for (c = 0; c < comps.length && !any; c++) any = planRows(comps[c], ne, W, H, s, modes[m]);
+      // the usual rows unless re-splitting them lets every item be clearly bigger (a crowded group)
+      return bestStd && (!any || any.s < bestStd.s + 6) ? bestStd : any;
+    }
+    // Spread a place's items as far apart as its box allows, up to TOUCH px centre to centre (never under s + PG): a roomy place gets the full 44px,
+    // a crowded one the most it can have. Sets --pg, the gap, on the place; n is how many items are in it now.
+    function spread(node, n, s) {
+      var b = inner(node), p = Math.max(TOUCH, s + PG), c;
+      for (; p > s + PG; p--) {
+        c = Math.max(1, Math.floor((b.w + (p - s)) / p));
+        if (Math.ceil(Math.max(n, 1) / c) * p - (p - s) <= b.h + 0.5) break;
+      }
+      node.style.setProperty('--pg', (p - s) + 'px');
+    }
+    // how much room a group's name needs: on one line (emoji beside the words), or wrapped (emoji above): measured, so a wider font still fits
+    function measureNames() {
+      var a = 0, b = 0, ha = 0, hb = 0;
+      plateEls.forEach(function (pl) {
+        var nm = pl.firstChild, em = nm.firstChild, tx = nm.lastChild, old = nm.style.width;
+        nm.style.width = 'max-content';
+        a = Math.max(a, nm.getBoundingClientRect().width); ha = Math.max(ha, nm.getBoundingClientRect().height);
+        nm.style.width = old;
+        b = Math.max(b, tx.getBoundingClientRect().width, em.getBoundingClientRect().width);
+        hb = Math.max(hb, em.getBoundingClientRect().height + tx.getBoundingClientRect().height);
+      });
+      nameWA = Math.ceil(a) + 12; nameWB = Math.ceil(b) + 12; nameHA = Math.ceil(ha) + 1; nameHB = Math.ceil(hb) + 1;
+    }
+    function fitSmall() {
+      measureNames();
+      var cnt = counts(), tc = trayCount(), crowded = cnt.some(function (c) { return c > job.perGroup; });
+      // room is kept for the fair share in every group; when that cannot fit (a crowded group, a tiny screen) each group gets just what it holds
+      var neFull = cnt.map(function (c) { return Math.max(c, job.perGroup); }), neHeld = cnt.map(function (c) { return Math.max(c, 1); });
+      var bottom = ctx.bottom, acts = ctx.actions, stacked = getComputedStyle(bottom).flexDirection === 'column';
+      var W = grid.clientWidth, tin = inner(trayZone), tchrome = trayZone.offsetHeight - tin.h;
+      var actH = acts.offsetHeight, bh0 = bottom.offsetHeight, total = grid.clientHeight + bh0;
+      function bottomH(th) { return stacked ? th + RG + actH : Math.max(th, actH); }
+      var shown = Math.max(1, crowded || ctx.busy() ? tc : job.total), room = ctx.noteRoom ? ctx.noteRoom() : 0;
+      function choose(tot) {
+        var bst = null, st, th, plan, score;
+        for (st = SMAX; st >= SMIN; st -= 2) {
+          var pt = pitchOf(st), k = Math.max(1, Math.floor((tin.w - 2 + (pt - st)) / pt));
+          th = Math.ceil(shown / k) * pt - (pt - st) + tchrome;
+          plan = solvePlates(W, tot - bottomH(th), neFull) || solvePlates(W, tot - bottomH(th), neHeld);
+          score = Math.min(st, plan ? plan.s : 0);
+          if (!bst || score > bst.score) bst = { score: score, st: st, th: th, plan: plan };
+        }
+        return bst;
+      }
+      var best, tries = [TOUCH, 42, 40, 38, 36, 35, 34, 33, 32, 31, 30], ti;
+      for (ti = 0; ti < tries.length; ti++) {   // 44px spacing if the whole layout fits at it; otherwise the widest spacing that does
+        minP = tries[ti];
+        best = choose(total - room);
+        if (!best.plan && room) best = choose(total);   // too tight to keep the room for a note: use all there is
+        if (best.plan && best.plan.s >= SMIN) break;
+      }
+      if (!best.plan || best.plan.s < SMIN) {   // nothing fits (a tiny window that scrolls): smallest items, standard rows
+        var pm = pitchOf(SMIN), k2 = Math.max(1, Math.floor((tin.w - 2 + (pm - SMIN)) / pm));
+        best = { st: SMIN, th: Math.ceil(shown / k2) * pm - (pm - SMIN) + tchrome, plan: planRows(stdComp(), neHeld, W, 0, SMIN, 'B', true) || planRows(stdComp(), neHeld, 1e6, 0, SMIN, 'B', true) };
+      }
+      minP = TOUCH;
+      trayZone.style.height = best.th + 'px';
+      trayZone.style.setProperty('--s', best.st + 'px');
+      grid.style.setProperty('--s', best.plan.s + 'px');
+      grid.dataset.mode = best.plan.mode;
+      var H = grid.clientHeight, extra = Math.max(0, Math.floor((H - best.plan.used) / best.plan.rows.length)), top = 0;
+      best.plan.rows.forEach(function (rp) {
+        var h = rp.h + extra, ex = Math.max(0, Math.floor((W - rp.sum) / rp.ids.length)), left = 0;
+        rp.ids.forEach(function (id, i) {
+          var w = rp.w[i] + ex, st2 = plateEls[id].style;
+          st2.left = left + 'px'; st2.top = top + 'px'; st2.width = w + 'px'; st2.height = h + 'px';
+          left += w + RG;
+        });
+        top += h + RG;
+      });
+      plateItems.forEach(function (pi, q) { spread(pi, cnt[q], best.plan.s); });
+      spread(trayZone, tc, best.st);
+    }
+    function clearSmall() {
+      plateEls.forEach(function (p) { p.style.left = p.style.top = p.style.width = p.style.height = ''; });
+      trayZone.style.height = ''; trayZone.style.removeProperty('--s'); trayZone.style.removeProperty('--pg'); grid.style.removeProperty('--s'); delete grid.dataset.mode;
+      plateItems.forEach(function (pi) { pi.style.removeProperty('--pg'); });
+    }
     function fit() {
+      if (small()) { wasSmall = true; fitSmall(); return; }
+      if (wasSmall) { wasSmall = false; clearSmall(); }
+      fitRegular();
+    }
+    function fitRegular() {
       var cnt = counts(), portrait = !!(window.matchMedia && window.matchMedia('(max-aspect-ratio: 1/1)').matches);
       var ncols = portrait ? colsP : colsL, gap = 10, c, p;
       // a plate that holds more than fits at the smallest item size gets a wider column (only when a child piles many on one plate)
@@ -363,7 +515,7 @@
       spaces.push(sp); occ.push(null); grid.appendChild(sp);
     }
     var pile = el('div', { class: 'bd-pile bd-item', role: 'button', tabindex: '-1', 'aria-label': 'Pile of pieces' }, [el('span', 'bd-pp bd-pp3'), el('span', 'bd-pp bd-pp2'), el('span', 'bd-pp bd-pp1')]);
-    var tray = el('div', 'bd-tray bd-pilezone bd-zone food-' + job.food, [pile, el('div', { class: 'bd-pile-hint', text: 'Drag a piece into a space. Drag it back here to take it out.' })]);
+    var tray = el('div', 'bd-tray bd-pilezone bd-zone food-' + job.food, [pile, el('div', { class: 'bd-pile-hint' }, [el('span', { class: 'bd-hint-l', text: 'Drag a piece into a space. Drag it back here to take it out.' }), el('span', { class: 'bd-hint-s', text: 'Tap or drag a piece in. Tap a piece to take it out.' })])]);
     pile.addEventListener('click', function (e) { e.stopPropagation(); });
 
     function filled() { return occ.filter(function (o) { return o; }).length; }
@@ -400,7 +552,30 @@
       onDrop: function (t) { if (t) addPiece(+t.dataset.space); return false; }   // false: the pile glides back and stays
     }));
 
+    // phones and small tablets: the grid of spaces as big as the space allows (each at least 56px where it can be), in the neatest columns
+    function fitSmall() {
+      var b = inner(work), gap = 4, chrome = 18, n = job.spaces, best = null;
+      function pick(hAll) {   // the neatest biggest grid that is tall enough
+        var bst = null, c;
+        for (c = 2; c <= n; c++) {
+          var r = Math.ceil(n / c);
+          if (n % c !== 0 && r > 2 && c !== cols) continue;   // neat grids only: whole rows, or two rows with a short second one
+          var cwW = Math.min(150, Math.floor((b.w - chrome - (c - 1) * gap) / c)), chAvail = Math.floor((hAll - chrome - (r - 1) * gap) / r);
+          var chW = Math.min(chAvail, Math.floor(cwW / 1.25));
+          var score = chW >= 48 ? (chW >= 56 ? 2000 : 1000) + Math.min(cwW, 110) + (n % c === 0 ? 10 : 0) + (c === cols ? 20 : 0) : chW;   // tall enough first, then big spaces, a neat grid as the tie-break; if none is tall enough, the tallest
+          if (!bst || score > bst.score) bst = { c: c, cw: cwW, ch: chW, score: score };
+        }
+        return bst;
+      }
+      best = pick(b.h - (ctx.noteRoom ? ctx.noteRoom() : 0));   // room is kept for a note, so the grid does not jump when one appears
+      if (best && best.score < 1000 && ctx.noteRoom && ctx.noteRoom()) best = pick(b.h);   // too tight for that: use all there is
+      if (!best) best = { c: cols, cw: 56, ch: 56 };
+      var cw2 = Math.max(best.cw, 48), ch2 = Math.max(best.ch, 48);   // 48px of space = a 44px piece inside its dashed border
+      grid.style.gridTemplateColumns = 'repeat(' + best.c + ',' + cw2 + 'px)';
+      grid.style.gridAutoRows = ch2 + 'px';
+    }
     function fit() {
+      if (small()) { fitSmall(); return; }
       var b = inner(work), gap = 6, pad = 10 * 2 + 8;
       var cw = Math.min(Math.floor((b.w - pad - (cols - 1) * gap) / cols), Math.floor((b.h - pad - (rows - 1) * gap) / rows * 1.25), 170);
       cw = Math.max(cw, 70);
@@ -445,6 +620,7 @@
       var chip = el('span', { class: 'chip bd-jobchip', dataset: { job: '0' } });
       var instr = el('p', { class: 'bd-instr', dataset: { role: 'instruction' } });
       var readBtn = SQ.ui.readButton(function () { return jobText(jobs[ji], true); });
+      readBtn.setAttribute('aria-label', 'Read it to me');
       var head = el('div', 'bd-head panel panel-soft', [chip, instr, readBtn]);
       var note = el('div', { class: 'bd-note', hidden: true, role: 'status' });
       var work = el('div', 'bd-work panel');
@@ -457,7 +633,7 @@
       root.appendChild(wrap);
 
       var ctx = {
-        api: api,
+        api: api, bottom: bottom, actions: actions, noteRoom: function () { return note.hidden ? 58 : 0; },
         busy: function () { return busy; },
         nudge: function (t) { api.nudge(t); },
         changed: function () {
@@ -514,7 +690,7 @@
         }
         mistakes++;
         checkBtn.disabled = true;           // the child must change something before checking again
-        api.sfx('wrong'); api.nudge(r.hint); showNote(r.hint, 'hint');
+        api.sfx('wrong'); api.nudge(r.hint, { inline: true }); showNote(r.hint, 'hint');
         work.classList.remove('anim-shake'); void work.offsetWidth; work.classList.add('anim-shake');
         later(function () { work.classList.remove('anim-shake'); }, 450);
       }
@@ -524,9 +700,13 @@
         else { busy = true; api.complete({ mistakes: mistakes }); }
       }
 
-      var onResize = null;
-      if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(function () { if (ctrl) ctrl.fit(); }); ro.observe(wrap); ro.observe(trayHost); }
+      // re-measure when the game's boxes change size (a note appears, the tray changes height) or the size class changes
+      var onResize = null, raf = 0, onClass = function () { if (ctrl) ctrl.fit(); schedule(); };
+      function schedule() { if (raf || dead) return; raf = requestAnimationFrame(function () { raf = 0; if (!dead && ctrl) ctrl.fit(); }); }
+      function sized() { if (!ctrl) return; if (small()) schedule(); else ctrl.fit(); }
+      if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(sized); ro.observe(wrap); ro.observe(trayHost); ro.observe(work); }
       else { onResize = function () { if (ctrl) ctrl.fit(); }; window.addEventListener('resize', onResize); }
+      window.addEventListener('sq:sizeclass', onClass);
       startJob(0);
 
       return function cleanup() {
@@ -535,6 +715,8 @@
         if (ctrl) ctrl.destroy();
         if (ro) ro.disconnect();
         if (onResize) window.removeEventListener('resize', onResize);
+        window.removeEventListener('sq:sizeclass', onClass);
+        if (raf) cancelAnimationFrame(raf);
         SQ.speech.stop();
       };
     }

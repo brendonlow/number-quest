@@ -21,6 +21,7 @@
   'use strict';
   var SQ = window.SQ = window.SQ || {};
   var THRESHOLD = 8;
+  var live = [];   // cancel functions of every attached draggable, so the shell can let go of a drag in progress (rotate card)
 
   function gap(r, x, y) {
     var dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
@@ -61,6 +62,7 @@
     el.style.touchAction = 'none';
     el.style.webkitUserSelect = 'none'; el.style.userSelect = 'none'; el.style.webkitTouchCallout = 'none';
     el.draggable = false;
+    el.setAttribute('data-draggable', '1');   // the shell's touch blocker never scrolls from a touch that starts here
 
     function setOver(t) {
       if (t === over) return;
@@ -123,6 +125,8 @@
     }
     function stop(e) { e.preventDefault(); }
 
+    function cancelNow() { cancel(null); }
+    live.push(cancelNow);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -132,6 +136,8 @@
     el.addEventListener('contextmenu', stop);
     el.addEventListener('selectstart', stop);
     return function off() {
+      var li = live.indexOf(cancelNow); if (li >= 0) live.splice(li, 1);
+      el.removeAttribute('data-draggable');
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
@@ -144,5 +150,8 @@
     };
   }
 
-  SQ.drag = { attach: attach, nearest: nearest, flip: flip };
+  // Cancel every drag in progress: the dragged item glides back to where it came from and nothing is dropped.
+  function cancelAll() { live.slice().forEach(function (f) { f(); }); }
+
+  SQ.drag = { attach: attach, nearest: nearest, flip: flip, cancelAll: cancelAll };
 })();

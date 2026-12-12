@@ -31,6 +31,8 @@
   ];
   var TRAIL = [[11, 68], [27, 34], [44, 66], [61, 32], [77, 64]];
   var CHEST = [91, 34];
+  // Phone map: a vertical zigzag, six rows (five stones, then the chest) from top to bottom, alternating left and right.
+  var PHONE_TRAIL = [[17, 8.33], [83, 25], [17, 41.67], [83, 58.33], [17, 75], [83, 91.67]];
 
   var SEED = (function () { var v = new URLSearchParams(location.search).get('seed'); var n = v === null || v === '' ? NaN : parseInt(v, 10); return isNaN(n) ? null : n >>> 0; })();
   function randomSeed() { return Math.floor(Math.random() * 4294967296) >>> 0; }
@@ -40,6 +42,12 @@
   function tap() { SQ.audio.play('tap'); }
   // "Number Train: Backyard Express", but "Build It! Pirate Market" (a name ending in ! or ? takes a space, not a colon)
   function roundTitle(name, title) { return name + (/[!?]$/.test(name) ? ' ' : ': ') + title; }
+  // The top-bar title as spans: the game name, then the separator and the round's subtitle (a phone shows only the game name).
+  function fillTitle(h, name, title) {
+    h.textContent = '';
+    h.appendChild(el('span', { class: 'rt-game', text: name }));
+    h.appendChild(el('span', { class: 'rt-sub', text: (/[!?]$/.test(name) ? ' ' : ': ') + title }));
+  }
 
   /* ---------- progress helpers ---------- */
   function stoneType(i, k) { return ISLANDS[i].order[k]; }
@@ -66,6 +74,12 @@
     root.innerHTML = '';
     root.appendChild(screen);
   }
+  function clearNudge(host) {
+    var old = host.querySelector(':scope > .nudge');
+    if (old) old.remove();
+    clearTimeout(host._nudgeTimer);
+    host.classList.remove('is-nudging');
+  }
   function showNudge(host, text) {
     var old = host.querySelector(':scope > .nudge');
     if (old) old.remove();
@@ -83,7 +97,10 @@
     // On round screens the title fades out while the bubble sits over it, then back in.
     host.classList.add('is-nudging');
     clearTimeout(host._nudgeTimer);
-    host._nudgeTimer = setTimeout(function () { if (n.parentNode) n.remove(); host.classList.remove('is-nudging'); }, 3600);
+    function dismiss() { clearTimeout(host._nudgeTimer); if (n.parentNode) n.remove(); host.classList.remove('is-nudging'); }
+    host._nudgeTimer = setTimeout(dismiss, 3600);
+    // On a phone the bubble is a full-width strip under the top bar and can be tapped away (it is not tappable on other sizes).
+    n.addEventListener('click', dismiss);
   }
   function wobble(node) {
     node.classList.remove('anim-shake');
@@ -133,7 +150,7 @@
       card.addEventListener('click', function () {
         if (locked) {
           SQ.audio.play('wrong'); wobble(card);
-          showNudge(screen, 'Open the treasure chest on ' + ISLANDS[i - 1].name + ' to unlock this island!');
+          showNudge(root, 'Open the treasure chest on ' + ISLANDS[i - 1].name + ' to unlock this island!');
           return;
         }
         tap(); showMap(i);
@@ -233,7 +250,7 @@
       card.appendChild(el('button', { class: 'btn btn-ghost', type: 'button', text: 'Keep my stars', onClick: function () { tap(); main(); } }));
     }
     main();
-    host.appendChild(overlay);
+    (root || host).appendChild(overlay);   // on #app, not the screen: a screen that scrolls must not carry its overlay away
   }
 
   /* ---------- island map ---------- */
@@ -268,8 +285,9 @@
       stage.appendChild(el('div', { class: 'decor' + (d[4] ? ' float' : ''), style: { left: d[1] + '%', top: d[2] + '%', fontSize: d[3] + 'px', animationDelay: (d[1] % 7) / 3 + 's' }, text: d[0] }));
     });
     var pts = TRAIL.concat([CHEST]);
-    var d = trailPath(pts);
-    stage.appendChild(el('div', { html: '<svg class="trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="trail-under" vector-effect="non-scaling-stroke" d="' + d + '"/><path class="trail-dash" vector-effect="non-scaling-stroke" d="' + d + '"/></svg>' }).firstChild);
+    function trailSvg(cls, path) { return el('div', { html: '<svg class="trail ' + cls + '" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="trail-under" vector-effect="non-scaling-stroke" d="' + path + '"/><path class="trail-dash" vector-effect="non-scaling-stroke" d="' + path + '"/></svg>' }).firstChild; }
+    stage.appendChild(trailSvg('trail-reg', trailPath(pts)));
+    stage.appendChild(trailSvg('trail-phone', trailPath(PHONE_TRAIL)));
 
     var nextK = -1;
     for (var k = 0; k < TOTAL_STONES; k++) if (!stoneStars(i, k)) { nextK = k; break; }
@@ -289,11 +307,11 @@
         state === 'is-locked' ? el('span', { class: 'stone-lock', text: '🔒' }) : null,
         state === 'is-next' ? el('span', { class: 'stone-pip', text: '🦊' }) : null
       ]);
-      var wrap = el('div', { class: 'stone-wrap' + (k === 0 ? ' is-first' : ''), style: { left: p[0] + '%', top: p[1] + '%' } }, [btn, el('div', { class: 'stone-label has-skill' }, [el('span', { text: g.name }), el('span', { class: 'stone-skill', text: g.skill })])]);
+      var wrap = el('div', { class: 'stone-wrap' + (k === 0 ? ' is-first' : '') + (k % 2 ? ' is-r' : ''), style: { '--x': p[0] + '%', '--y': p[1] + '%', '--px': PHONE_TRAIL[k][0] + '%', '--py': PHONE_TRAIL[k][1] + '%' } }, [btn, el('div', { class: 'stone-label has-skill' }, [el('span', { text: g.name }), el('span', { class: 'stone-skill', text: g.skill })])]);
       btn.addEventListener('click', function () {
         if (state === 'is-locked') {
           SQ.audio.play('wrong'); wobble(wrap);
-          showNudge(screen, 'Finish the stone before this one first!');
+          showNudge(root, 'Finish the stone before this one first!');
           return;
         }
         tap(); openRound(i, k);
@@ -310,12 +328,12 @@
     chest.addEventListener('click', function () {
       if (!done) {
         SQ.audio.play('wrong'); wobble(chest);
-        showNudge(screen, 'Finish all five stones to open the treasure chest!');
+        showNudge(root, 'Finish all five stones to open the treasure chest!');
         return;
       }
       chestCelebrate(i, screen);
     });
-    stage.appendChild(el('div', { class: 'stone-wrap chest-wrap', style: { left: CHEST[0] + '%', top: CHEST[1] + '%' } }, [chest, el('div', { class: 'stone-label', text: 'Treasure!' })]));
+    stage.appendChild(el('div', { class: 'stone-wrap chest-wrap is-r', style: { '--x': CHEST[0] + '%', '--y': CHEST[1] + '%', '--px': PHONE_TRAIL[5][0] + '%', '--py': PHONE_TRAIL[5][1] + '%' } }, [chest, el('div', { class: 'stone-label', text: 'Treasure!' })]));
 
     screen.appendChild(el('div', 'map-head', [
       homeButton('Back to home', showHome),
@@ -324,7 +342,39 @@
     ]));
     screen.appendChild(stage);
     go(screen);
+    placePhoneDecor();
   }
+
+  // Phone, short and 600-wide portrait maps: the stones and labels leave little room, so the scenery goes only where there is some. Each decoration takes the first
+  // free spot on a coarse scan of the stage (clear of every stone, label, badge, the fox and the header) or is left out.
+  function placePhoneDecor() {
+    var stage = root.querySelector('.map-stage'), cls = SQ.ui.sizeClass();
+    var narrow = !!window.matchMedia && window.matchMedia('(orientation: portrait) and (max-width: 700px)').matches;   // 600-wide tablets too
+    if (!stage || (cls !== 'phone' && cls !== 'short' && !narrow)) return;
+    var sr = stage.getBoundingClientRect();
+    var solid = Array.prototype.map.call(stage.querySelectorAll('.stone, .stone-num, .stone-stars, .stone-label, .chest, .chest-sticker, .stone-pip'), function (n) { return n.getBoundingClientRect(); });
+    var head = root.querySelector('.map-head');
+    if (head) solid.push(head.getBoundingClientRect());
+    var decs = Array.prototype.slice.call(stage.querySelectorAll('.decor')), taken = [], M = 10, STEP = 20;
+    function hit(a, b) { return a.left < b.right + M && a.right > b.left - M && a.top < b.bottom + M && a.bottom > b.top - M; }
+    decs.forEach(function (d, n) {
+      d.classList.remove('d-off');
+      var r0 = d.getBoundingClientRect(), w = r0.width || 40, h = r0.height || 40, found = false;
+      var cols = Math.max(1, Math.floor((sr.width - w) / STEP) + 1), rows = Math.max(1, Math.floor((sr.height - h) / STEP) + 1);
+      for (var t = 0; t < cols * rows && !found; t++) {
+        var idx = (t * 37 + n * 101) % (cols * rows); // a scattered but repeatable scan order
+        var cx = sr.left + w / 2 + (idx % cols) * STEP, cy = sr.top + h / 2 + Math.floor(idx / cols) * STEP;
+        var box = { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
+        if (box.right > sr.right || box.bottom > sr.bottom) continue;
+        if (solid.some(function (r) { return hit(box, r); }) || taken.some(function (r) { return hit(box, r); })) continue;
+        d.style.setProperty('--dl', (cx - sr.left) + 'px'); d.style.setProperty('--dt', (cy - sr.top) + 'px');
+        taken.push(box); found = true;
+      }
+      d.classList.toggle('d-off', !found);
+    });
+  }
+  window.addEventListener('resize', placePhoneDecor);
+  window.addEventListener('sq:sizeclass', placePhoneDecor);
 
   function chestCelebrate(i, screen) {
     var isl = ISLANDS[i];
@@ -347,7 +397,7 @@
       ])
     ]);
     confetti(overlay, 60);
-    screen.appendChild(overlay);
+    root.appendChild(overlay);
   }
 
   /* ---------- round ---------- */
@@ -374,7 +424,8 @@
     var game = SQ.games[type];
     var finished = false;
 
-    var title = el('h1', { class: 'round-title', text: roundTitle(g.name, def && def.title ? def.title : ISLANDS[i].name), title: g.skill, dataset: { skill: g.skill } });
+    var title = el('h1', { class: 'round-title', title: g.skill, dataset: { skill: g.skill } });
+    fillTitle(title, g.name, def && def.title ? def.title : ISLANDS[i].name);
     var chipText = el('span', { class: 'chip-text' });
     var pips = el('span', 'pips');
     var chip = el('div', { class: 'chip round-progress', hidden: true }, [chipText, pips]);
@@ -400,14 +451,21 @@
       },
       setProgress: function (done, total, label) {
         chip.hidden = false;
-        chipText.textContent = done + ' of ' + total + (label ? ' ' + label : '');
+        chipText.textContent = '';
+        chipText.appendChild(el('span', { class: 'pc-n', text: done + ' of ' + total }));   // a phone shows only this part
+        if (label) chipText.appendChild(el('span', { class: 'pc-l', text: ' ' + label }));
         pips.innerHTML = '';
         for (var n = 0; n < total; n++) pips.appendChild(el('span', 'pip' + (n < done ? ' is-full' : '')));
       },
       speak: function (text) { SQ.speech.speak(text); },
       stopSpeaking: function () { SQ.speech.stop(); },
       sfx: function (name) { SQ.audio.play(name); },
-      nudge: function (text) { showNudge(top, text); },
+      // opts.inline: the game shows this same text on screen itself; on a phone the bubble would only cover the question, so it is skipped there
+      // (the caller still plays its own sound and counts its own mistake). Regular and short layouts always show the bubble.
+      nudge: function (text, opts) {
+        if (opts && opts.inline && SQ.ui.sizeClass() === 'phone') { clearNudge(top); return; }   // an older bubble would be stale too
+        showNudge(top, text);
+      },
       // Pins a control (the "📖 Story" toggle) in the round top bar, just before the progress chip. Returns a remover.
       topAction: function (node) { top.insertBefore(node, chip); return function () { if (node.parentNode) node.remove(); }; }
     };
@@ -425,7 +483,7 @@
           round = def.make(SQ.maths.rngFor(SQ.debug.seed, def.id));
           if (round && round.id === undefined) round.id = def.id;
           if (round && round.title === undefined) round.title = def.title;
-          if (round && round.title) title.textContent = roundTitle(g.name, round.title);
+          if (round && round.title) fillTitle(title, g.name, round.title);
         }
         SQ.debug.round = round;
       }
@@ -461,7 +519,7 @@
       ])
     ]);
     confetti(overlay, 50);
-    screen.appendChild(overlay);
+    root.appendChild(overlay);
     for (var j = 0; j < stars; j++) (function (d) { setTimeout(function () { SQ.audio.play('tap'); }, d); })(350 + j * 450);
   }
 

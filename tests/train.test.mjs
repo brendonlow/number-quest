@@ -2,10 +2,15 @@
 // Starts its own static server and headless Chrome (CDP, touch emulation) and kills only those. Ports: SQ_TRAIN_PORT / SQ_TRAIN_CDP (default 8344 / 9454).
 // For each island: perfect run with real touch drags (3 stars), a run with deliberate misses (nudge, one mistake per failed check, fewer stars),
 // different seeds give different numbers, and layout / font / tap-size checks at 5 sizes with and without ?widefont=1.
+// Then phone runs in a second Chrome (390x660, 360x600 and 960x540: touch emulation, the harness's STRICT mode, no programmatic scrolling): a perfect
+// round and a round with a deliberate wrong arrangement first on every island, one train played only with tap-to-pick / tap-to-place, a drag that
+// follows the finger without the page scrolling, and a layout check of every train (numbered carriages in order, labels, tray, tap sizes).
+// Phone ports: SQ_TRAIN_PHONE_PORT / SQ_TRAIN_PHONE_CDP (default 8444 / 9554).
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { startHarness } from './lib/harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteDir = path.resolve(here, '..');
@@ -23,7 +28,8 @@ const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chro
 
 let failures = 0;
 const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!cond) failures++; };
-const cleanup = () => { try { chrome.kill(); } catch {} try { server.kill(); } catch {} };
+let hp = null;
+const cleanup = () => { try { chrome.kill(); } catch {} try { server.kill(); } catch {} try { hp && hp.cleanup(); } catch {} };
 
 async function main() {
   let ver;
@@ -42,7 +48,14 @@ async function main() {
     if (d.method === 'Runtime.consoleAPICalled' && (d.params.type === 'error' || d.params.type === 'warning')) problems.push('console.' + d.params.type + ': ' + d.params.args.map((a) => a.value || a.description).join(' '));
     if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) problems.push('HTTP ' + d.params.response.status + ' ' + d.params.response.url);
   };
-  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  // no call can hang the suite: a CDP call with no reply in 25 s fails, naming it; a closed socket fails every call still waiting
+  const send = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    const t = setTimeout(() => { pending.delete(i); rej(new Error(`CDP ${method} got no reply in 25s ${JSON.stringify(params).slice(0, 100)}`)); }, 25000);
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('CDP socket closed (Chrome went away) while a call was waiting')); pending.clear(); };
   const evalJs = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(() => { ${/\breturn\b/.test(expr) ? expr : 'return (' + expr + ')'} })()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text));
@@ -77,7 +90,8 @@ async function main() {
   const unlockedOf = (tr) => tr.cards.map((_, k) => k).filter((k) => !tr.locked.includes(k));
 
   // Everything on screen is whole, clear of everything else, and big enough. Returns a list of problems.
-  const layoutProblems = () => evalJs(`
+  const layoutProblems = (ev = evalJs, small = false) => ev(`
+    const SMALL = ${small};
     const out = [], R = (e) => e.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
     const body = document.querySelector('.round-body'), br = R(body);
     if (body.scrollHeight > body.clientHeight + 1 || body.scrollWidth > body.clientWidth + 1) out.push('round-body needs scrolling ' + body.scrollWidth + 'x' + body.scrollHeight + ' in ' + body.clientWidth + 'x' + body.clientHeight);
@@ -95,11 +109,11 @@ async function main() {
     q('.nt-row').forEach((r) => q('.nt-card').forEach((c) => { /* cards sit in slots or the tray, never loose */ }));
     q('.nt-card').forEach((c) => { const p = c.parentElement; if (!(p.classList.contains('nt-slot') || p.classList.contains('nt-tray'))) out.push('loose card'); else { const r = R(c), pr = R(p); if (r.left < pr.left - 4 || r.right > pr.right + 4 || r.top < pr.top - 4 || r.bottom > pr.bottom + 4) out.push('card outside its ' + p.className); } });
     const fs = (e) => parseFloat(getComputedStyle(e).fontSize);
-    q('.nt-label').forEach((e) => { if (fs(e) < 24) out.push('label font ' + fs(e)); });
-    q('.nt-rule-text').forEach((e) => { if (fs(e) < 24) out.push('rule font ' + fs(e)); });
-    q('.nt-no, .nt-sub, .nt-tag, .nt-rule .read-btn, .nt-rule .read-btn span').forEach((e) => { if (fs(e) < 18) out.push(e.className + ' font ' + fs(e)); });
-    q('.nt-card, .nt-slot').forEach((e) => { const r = R(e); if (r.width < 56 || r.height < 56) out.push('tap target small ' + e.className + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
-    q('.nt-rule .read-btn').forEach((e) => { if (R(e).height < 55.5) out.push('read button short ' + R(e).height); });
+    q('.nt-label').forEach((e) => { if (fs(e) < (SMALL ? 18 : 24)) out.push('label font ' + fs(e)); });
+    q('.nt-rule-text').forEach((e) => { if (fs(e) < (SMALL ? 18 : 24)) out.push('rule font ' + fs(e)); });
+    q('.nt-no, .nt-sub, .nt-tag, .nt-rule .read-btn, .nt-rule .read-btn span').forEach((e) => { if (e.getClientRects().length && fs(e) < (SMALL ? 16 : 18)) out.push(e.className + ' font ' + fs(e)); });
+    q('.nt-card, .nt-slot').forEach((e) => { const r = R(e); if (r.width < (SMALL ? 44 : 56) || r.height < (SMALL ? 44 : 56)) out.push('tap target small ' + e.className + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+    q('.nt-rule .read-btn').forEach((e) => { if (R(e).height < (SMALL ? 43.5 : 55.5) || (SMALL && R(e).width < 43.5)) out.push('read button short ' + R(e).width + 'x' + R(e).height); });
     if (!q('.nt-card').length) out.push('no cards');
     return out;`);
 
@@ -238,6 +252,103 @@ async function main() {
       ok(bad.length === 0, `${w}x${h}${wide ? ' widefont' : ''}: all 9 trains fit, no overlap, fonts and tap targets ok ${bad.slice(0, 2).join(' || ')}`);
     }
   }
+
+
+  /* ---------------- phones and short landscape: real touch, strict ---------------- */
+  hp = await startHarness({ httpPort: process.env.SQ_TRAIN_PHONE_PORT || '8444', cdpPort: process.env.SQ_TRAIN_PHONE_CDP || '9554', userData: '/tmp/chrome-nq-train-phone', shotDir });
+  const P = hp;
+  const pReady = (t) => P.wait(`document.querySelector('.nt-wrap')?.dataset.ready==='1' && SQ.debug.trainState().train===${t}`, 'phone train ' + (t + 1) + ' ready', 14000);
+  const pUrl = (i, seed) => P.BASE + `?play=train:${i}&unlock=1&seed=${seed}`;
+  const pStars = async () => { await P.wait(`!!document.querySelector('[data-overlay="result"]')`, 'result overlay', 20000); await sleep(1700); return P.evalJs(`document.querySelectorAll('.big-stars .anim-pop').length`); };
+  const noScroll = () => P.evalJs(`const b = document.querySelector('.round-body'); return window.scrollY === 0 && document.documentElement.scrollTop === 0 && document.body.scrollTop === 0 && (!b || b.scrollTop === 0)`);
+  // The order is unmistakable: carriage numbers 1..n in order, each right of the last on its row or on a lower row, rows top to bottom, engine first.
+  const orderProblems = () => P.evalJs(`
+    const out = [], R = (e) => e.getBoundingClientRect(), cars = [...document.querySelectorAll('.nt-car')], eng = R(document.querySelector('.nt-engine'));
+    if (SQ.ui.sizeClass() === 'phone') cars.forEach((c, k) => { const num = c.querySelector('.nt-num'); if (!num || getComputedStyle(num).display === 'none') { out.push('carriage ' + (k + 1) + ' has no visible number'); return; }
+      if (num.textContent !== String(k + 1)) out.push('carriage ' + (k + 1) + ' is numbered ' + num.textContent);
+      const nr = R(num), cr = R(c); if (nr.left < cr.left - 8 || nr.right > cr.right + 1 || nr.top < cr.top - 14) out.push('number ' + (k + 1) + ' is not on its carriage'); });
+    cars.forEach((c, k) => { if (!k) return; const a = R(cars[k - 1]), b = R(c); const sameRow = Math.abs(a.top - b.top) < 4; if (!(sameRow ? b.left > a.right : b.top > a.bottom)) out.push('carriage ' + (k + 1) + ' does not come after ' + k); });
+    if (R(cars[0]).left < eng.right - 1 && Math.abs(R(cars[0]).top - eng.top) < 200) out.push('first carriage is not after the engine');
+    const rows = new Set(cars.map((c) => Math.round(R(c).top / 8))).size;
+    if (SQ.ui.sizeClass() === 'phone') { if (rows < 2) out.push('phone train is not on two rows'); if (!document.querySelector('.nt-link')) out.push('no link where the track turns the corner'); }
+    else if (rows !== 1) out.push('short train is not on one row');
+    return out;`);
+
+  const phoneSizes = [[390, 660], [360, 600], [960, 540]].filter(([w, hh]) => !process.env.SQ_TRAIN_PHONE_ONLY || process.env.SQ_TRAIN_PHONE_ONLY.split(',').includes(w + 'x' + hh));   // SQ_TRAIN_PHONE_ONLY=960x540: debug filter
+  for (const [w, hh] of phoneSizes) {
+    await P.size(w, hh);
+    const cls = w < 600 ? 'phone' : 'short', sz = `${w}x${hh}`;
+    ok(true, `--- ${sz} (${cls}) ---`);
+    // perfect rounds: real touch drags (island 0 train 1: a watched drag, then tap-to-pick / tap-to-place only), layout checked on every train
+    for (let island = 0; island < 3; island++) {
+      await P.nav(pUrl(island, 7), 300);
+      await pReady(0);
+      ok(await P.evalJs(`SQ.ui.sizeClass() === '${cls}' && !document.querySelector('.is-rotate')`), `${sz} island ${island}: the app is in the ${cls} class`);
+      const round = await P.evalJs(`JSON.parse(JSON.stringify(SQ.debug.round))`);
+      for (let t = 0; t < 3; t++) {
+        if (t > 0) await pReady(t);
+        const tr = round.trains[t], unl = unlockedOf(tr), n = tr.cards.length, tag = `${sz} island ${island} train ${t + 1} (${tr.kind})`;
+        const lp = await layoutProblems(P.evalJs, true), op = await orderProblems();
+        ok(lp.length === 0 && op.length === 0, `${tag}: fits on screen, fonts and tap sizes ok, carriages numbered in order ${lp.concat(op).slice(0, 3).join(' | ')}`);
+        ok(await P.evalJs(`const t = document.querySelector('.nt-tray').getBoundingClientRect(), tr = document.querySelector('.nt-train').getBoundingClientRect(); return t.bottom <= innerHeight && tr.top >= 0 && tr.bottom <= t.top + 1`), `${tag}: the train and the whole tray are on screen together`);
+        if (tr.kind === 'fraction') {
+          const widths = await P.evalJs(`return [...document.querySelectorAll('.nt-bar')].map(b=>{const i=b.querySelector('i'); return {got:i.getBoundingClientRect().width/b.clientWidth, num:+b.dataset.num, den:+b.dataset.den}})`);
+          ok(widths.length === n && widths.every((x) => Math.abs(x.got - x.num / x.den) <= 0.02), `${tag}: fraction bar shading matches num/den`);
+        }
+        if (island === 0 && t === 0) {
+          // a drag follows the finger and never scrolls the page; then the train is solved with taps only
+          const k = unl[0], a = await P.need(`.nt-card[data-card="${k}"]`), b = await P.need(`.nt-slot[data-car="${k}"]`);
+          await P.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [a] });
+          let follow = true;
+          for (let s = 1; s <= 9; s++) {
+            const pt = { x: a.x + (b.x - a.x) * s / 9, y: a.y + (b.y - a.y) * s / 9 };
+            await P.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [pt] }); await sleep(30);
+            const c = await P.evalJs(`const e = document.querySelector('.nt-card[data-card="${k}"]'), r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, drag: e.classList.contains('is-dragging') }`);
+            if (s >= 3 && (!c.drag || Math.abs(c.x - pt.x) > 12 || Math.abs(c.y - pt.y) > 12)) follow = false;
+            if (!(await noScroll())) follow = false;
+          }
+          ok(follow, `${tag}: the dragged card follows the finger and nothing scrolls`);
+          ok(await P.evalJs(`!!document.querySelector('.nt-slot.is-over')`), `${tag}: the carriage under the finger lights up`);
+          await P.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(450);
+          ok(await P.evalJs(`document.querySelector('.nt-slot[data-car="${k}"] .nt-card')?.dataset.card==='${k}'`), `${tag}: it dropped on the carriage under the finger`);
+          for (const k2 of unl.slice(1)) { await P.tap(`.nt-card[data-card="${k2}"]`, undefined, 200); await P.tap(`.nt-car[data-carriage="${k2}"]`, undefined, 350); }
+        } else {
+          for (const k of unl) await P.dragSel(`.nt-card[data-card="${k}"]`, `.nt-slot[data-car="${k}"]`);
+        }
+        await P.wait(`document.querySelectorAll('.nt-slot .nt-card.is-right').length>=${unl.length}`, 'train solved', 5000);
+        ok(await P.evalJs(`SQ.debug.trainState().mistakes===0 && document.querySelectorAll('.nt-card.is-locked .nt-badge').length===${n}`), `${tag}: right cards lock with a tick, no mistakes`);
+        ok(await noScroll(), `${tag}: nothing scrolled`);
+        if (tr.kind === 'sum') ok(await P.wait(`document.querySelectorAll('.nt-ans.is-shown').length===${n}`, 'answers', 3000).then(() => true, () => false), `${tag}: solved sentences reveal "= answer"`);
+      }
+      ok((await pStars()) === 3, `${sz} island ${island}: perfect touch run earns 3 stars`);
+    }
+    // a deliberate wrong arrangement on train 1 (one nudge, wrong cards back in the tray, right cards locked), then finish: 2 stars
+    for (let island = 0; island < 3; island++) {
+      await P.nav(pUrl(island, 8), 300);
+      await pReady(0);
+      const round = await P.evalJs(`JSON.parse(JSON.stringify(SQ.debug.round))`);
+      for (let t = 0; t < 3; t++) {
+        if (t > 0) await pReady(t);
+        const tr = round.trains[t], unl = unlockedOf(tr), tag = `${sz} island ${island} train ${t + 1} (${tr.kind})`;
+        if (t === 0) {
+          const [u0, u1] = unl;
+          for (const k of unl) await P.dragSel(`.nt-card[data-card="${k === u0 ? u1 : k === u1 ? u0 : k}"]`, `.nt-slot[data-car="${k}"]`);
+          await P.wait(`!!document.querySelector('.nudge')`, 'nudge', 4000);
+          await P.wait(`document.querySelectorAll('.nt-tray .nt-card').length===2`, 'wrong cards hop back', 4000);
+          await sleep(900);
+          const lpw = await layoutProblems(P.evalJs, true);
+          ok(lpw.length === 0, `${tag}: layout clean after a wrong check ${lpw.slice(0, 3).join(' | ')}`);
+          ok(await P.evalJs(`document.querySelectorAll('.nudge').length===1`), `${tag}: exactly one nudge`);
+          ok((await P.evalJs(`SQ.debug.trainState().mistakes`)) === 1, `${tag}: one mistake`);
+          ok(await P.evalJs(`[...document.querySelectorAll('.nt-tray .nt-card')].map(c=>+c.dataset.card).sort().join()===${JSON.stringify([u0, u1].sort().join())} && document.querySelectorAll('.nt-slot .nt-card.is-locked').length===${tr.cards.length - 2} && [...document.querySelectorAll('.nt-slot .nt-card.is-locked')].every(c=>c.querySelector('.nt-badge').textContent!=='')`), `${tag}: wrong cards back in the tray, right cards locked with a tick`);
+          ok(await P.evalJs(`!document.querySelector('.nt-tray.is-empty')`), `${tag}: the tray does not say "All aboard!"`);
+          for (const k of [u0, u1]) await P.dragSel(`.nt-card[data-card="${k}"]`, `.nt-slot[data-car="${k}"]`);
+        } else for (const k of unl) await P.dragSel(`.nt-card[data-card="${k}"]`, `.nt-slot[data-car="${k}"]`);
+      }
+      ok((await pStars()) === 2, `${sz} island ${island}: one failed check gives 2 stars and play continued to the end`);
+    }
+  }
+  ok(hp.problems.length === 0, 'phone runs: no console errors, exceptions or failed requests' + (hp.problems.length ? ': ' + hp.problems.slice(0, 3).join(' | ') : ''));
 
   ok(problems.length === 0, 'no console errors, exceptions or failed requests' + (problems.length ? ': ' + problems.slice(0, 3).join(' | ') : ''));
   console.log(failures ? `\n${failures} check(s) FAILED` : '\nALL PASS: Number Train browser test');
